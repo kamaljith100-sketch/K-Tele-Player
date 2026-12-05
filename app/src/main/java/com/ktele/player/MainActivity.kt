@@ -27,6 +27,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.webkit.WebSettings
@@ -232,7 +233,7 @@ private class MediaPlaybackNotificationController(
     }
     fun attach(player: Player) {
         if (activePlayer === player) return
-        detach(activePlayer)
+        runCatching { detach(activePlayer) }
         activePlayer = player
         // Media controls are optional. A failure here must never close the app.
         try {
@@ -2436,6 +2437,16 @@ class MainActivity : ComponentActivity() {
         null
     }
 
+    private fun recordWebViewRendererGone(screen: String, url: String?, detail: RenderProcessGoneDetail) {
+        val host = runCatching { Uri.parse(url.orEmpty()).host }.getOrNull().orEmpty()
+        val report = "K Universe " + BuildConfig.VERSION_NAME + "\n" +
+            "Android " + Build.VERSION.RELEASE + " / " + Build.MANUFACTURER + " " + Build.MODEL + "\n" +
+            screen + " web page renderer stopped (crashed=" + detail.didCrash() +
+            ", priority=" + detail.rendererPriorityAtExit() + ", site=" + host + ")"
+        android.util.Log.e("KTelePlayer", report)
+        lastCrashReport = report
+    }
+
     @Composable
     private fun CrashReportDialog(report: String) {
         val context = LocalContext.current
@@ -3385,9 +3396,9 @@ class MainActivity : ComponentActivity() {
         }
 
         DisposableEffect(player) {
-            mediaNotificationController.attach(player)
+            runCatching { mediaNotificationController.attach(player) }.onFailure { android.util.Log.e("KTelePlayer", "Media controls unavailable", it) }
             onDispose {
-                mediaNotificationController.detach(player)
+                runCatching { mediaNotificationController.detach(player) }
                 player.release()
                 if (item.localPath != null && !torrentDownloadMode) {
                     stopTorrent()
@@ -4030,7 +4041,7 @@ class MainActivity : ComponentActivity() {
         }
 
         DisposableEffect(player) {
-            mediaNotificationController.attach(player)
+            runCatching { mediaNotificationController.attach(player) }.onFailure { android.util.Log.e("KTelePlayer", "Media controls unavailable", it) }
             val listener = object : Player.Listener {
                 override fun onIsPlayingChanged(playing: Boolean) {
                     isPlaying = playing
@@ -4053,7 +4064,7 @@ class MainActivity : ComponentActivity() {
             player.addListener(listener)
             onDispose {
                 player.removeListener(listener)
-                mediaNotificationController.detach(player)
+                runCatching { mediaNotificationController.detach(player) }
                 player.release()
             }
         }
@@ -4405,8 +4416,8 @@ class MainActivity : ComponentActivity() {
         }
 
         DisposableEffect(player) {
-            mediaNotificationController.attach(player)
-            onDispose { mediaNotificationController.detach(player)
+            runCatching { mediaNotificationController.attach(player) }.onFailure { android.util.Log.e("KTelePlayer", "Media controls unavailable", it) }
+            onDispose { runCatching { mediaNotificationController.detach(player) }
                 player.release() }
         }
 
@@ -4617,6 +4628,7 @@ class MainActivity : ComponentActivity() {
            var showPlayerMenu by remember { mutableStateOf(false) }
            val browseSearchFocusRequester = remember { FocusRequester() }
           var musicWebView by remember { mutableStateOf<WebView?>(null) }
+          var musicRendererGone by remember { mutableStateOf(false) }
           val musicContext = LocalContext.current
           val musicScope = rememberCoroutineScope()
           val musicPlayer = remember(musicContext) {
@@ -4646,7 +4658,7 @@ class MainActivity : ComponentActivity() {
           var playNextRelatedSong: () -> Unit = {}
 
           DisposableEffect(musicPlayer) {
-              mediaNotificationController.attach(musicPlayer)
+              runCatching { mediaNotificationController.attach(musicPlayer) }.onFailure { android.util.Log.e("KTelePlayer", "Media controls unavailable", it) }
               val listener = object : Player.Listener {
                   override fun onIsPlayingChanged(playing: Boolean) { isPlaying = playing }
                   override fun onPlaybackStateChanged(state: Int) {
@@ -4683,7 +4695,7 @@ class MainActivity : ComponentActivity() {
               musicPlayer.addListener(listener)
               onDispose {
                   musicPlayer.removeListener(listener)
-                  mediaNotificationController.detach(musicPlayer)
+                  runCatching { mediaNotificationController.detach(musicPlayer) }
                   musicPlayer.release()
               }
           }
@@ -5455,6 +5467,18 @@ class MainActivity : ComponentActivity() {
                                    }
                                }
                            }
+                       } else if (musicRendererGone) {
+                           Column(
+                               modifier = Modifier.fillMaxWidth().weight(1f).padding(24.dp),
+                               verticalArrangement = Arrangement.Center,
+                               horizontalAlignment = Alignment.CenterHorizontally
+                           ) {
+                               Text("The music page stopped loading.", color = Color.White)
+                               Spacer(modifier = Modifier.height(6.dp))
+                               Text("You can still search songs above, or try loading the page again.", color = Color(0xFFB4D6B8), fontSize = 12.sp)
+                               Spacer(modifier = Modifier.height(12.dp))
+                               Button(onClick = { musicRendererGone = false }) { Text("Retry") }
+                           }
                        } else {
                            AndroidView(
                                factory = { viewContext ->
@@ -5470,6 +5494,15 @@ class MainActivity : ComponentActivity() {
                                        settings.allowFileAccess = true
                                        webChromeClient = WebChromeClient()
                                        webViewClient = object : WebViewClient() {
+                                           override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                                               // Without this, Android closes the whole app when the page's renderer stops.
+                                               recordWebViewRendererGone("Music", view.url, detail)
+                                               (view.parent as? android.view.ViewGroup)?.removeView(view)
+                                               view.destroy()
+                                               if (musicWebView === view) musicWebView = null
+                                               musicRendererGone = true
+                                               return true
+                                           }
                                            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                                                val url = request.url.toString()
                                                if (!isAutoEmbedUrl(view.url?.toString().orEmpty()) &&
@@ -6272,6 +6305,15 @@ class MainActivity : ComponentActivity() {
                             showTorrentSource(url, assumeTorrent = isTorrentDownload)
                         }
                         webViewClient = object : WebViewClient() {
+                            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                                // Keep the app open if the website's renderer stops.
+                                recordWebViewRendererGone("Browser", view.url, detail)
+                                pageError = "This page stopped working. Go back to Media and open it again."
+                                (view.parent as? android.view.ViewGroup)?.removeView(view)
+                                view.destroy()
+                                return true
+                            }
+
                             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                                 pageError = null
                                 super.onPageStarted(view, url, favicon)
