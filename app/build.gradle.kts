@@ -3,8 +3,15 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val tgApiId = (System.getenv("TG_API_ID") ?: "0").trim()
-val tgApiHash = (System.getenv("TG_API_HASH") ?: "").trim()
+val tgApiIdInput = System.getenv("TG_API_ID").orEmpty().trim()
+val tgApiId = if (tgApiIdInput.isEmpty()) 0 else requireNotNull(tgApiIdInput.toIntOrNull()) {
+    "TG_API_ID must be a positive integer."
+}
+require(tgApiIdInput.isEmpty() || tgApiId > 0) { "TG_API_ID must be a positive integer." }
+val tgApiHash = System.getenv("TG_API_HASH").orEmpty().trim()
+require(tgApiHash.isEmpty() || tgApiHash.matches(Regex("[a-fA-F0-9]{32}"))) {
+    "TG_API_HASH must contain 32 hexadecimal characters."
+}
 
 android {
     namespace = "com.ktele.player"
@@ -14,8 +21,8 @@ android {
         applicationId = "com.ktele.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.0.1"
 
         buildConfigField("int", "TG_API_ID", tgApiId)
         buildConfigField("String", "TG_API_HASH", "\"$tgApiHash\"")
