@@ -6,6 +6,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
+import android.widget.Toast
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -52,6 +53,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -232,13 +234,25 @@ private class MediaPlaybackNotificationController(
         if (activePlayer === player) return
         detach(activePlayer)
         activePlayer = player
-        mediaSession = MediaSession.Builder(activity, player).build()
-        notificationManager.setPlayer(player)
+        // Media controls are optional. A failure here must never close the app.
+        try {
+            mediaSession = MediaSession.Builder(activity, player)
+                .setId("ktele-media-" + System.identityHashCode(player))
+                .build()
+        } catch (error: Throwable) {
+            android.util.Log.e("KTelePlayer", "Media session unavailable", error)
+            mediaSession = null
+        }
+        try {
+            notificationManager.setPlayer(player)
+        } catch (error: Throwable) {
+            android.util.Log.e("KTelePlayer", "Media notification unavailable", error)
+        }
     }
     fun detach(player: Player?) {
         if (player == null || activePlayer !== player) return
-        notificationManager.setPlayer(null)
-        mediaSession?.release()
+        runCatching { notificationManager.setPlayer(null) }
+        runCatching { mediaSession?.release() }
         mediaSession = null
         activePlayer = null
     }
@@ -2355,6 +2369,9 @@ class MainActivity : ComponentActivity() {
     ) {
         super.onCreate(savedInstanceState)
 
+        installCrashReporter()
+        lastCrashReport = readAndClearCrashReport()
+
         startTelegram()
         initTorrentStream()
 
@@ -2384,9 +2401,69 @@ class MainActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.background
                 ) {
                     Screen()
+                    lastCrashReport?.let { report -> CrashReportDialog(report) }
                 }
             }
         }
+    }
+
+    private var lastCrashReport by mutableStateOf<String?>(null)
+
+    private fun crashReportFile() = java.io.File(filesDir, "last_crash.txt")
+
+    private fun installCrashReporter() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            try {
+                val writer = java.io.StringWriter()
+                error.printStackTrace(java.io.PrintWriter(writer))
+                val header = "K Universe " + BuildConfig.VERSION_NAME +
+                    " (" + BuildConfig.VERSION_CODE + ")\n" +
+                    "Android " + Build.VERSION.RELEASE + " / SDK " + Build.VERSION.SDK_INT +
+                    " / " + Build.MANUFACTURER + " " + Build.MODEL + "\n" +
+                    "Thread: " + thread.name + "\n\n"
+                crashReportFile().writeText((header + writer.toString()).take(20_000))
+            } catch (_: Throwable) {
+            }
+            previous?.uncaughtException(thread, error)
+        }
+    }
+
+    private fun readAndClearCrashReport(): String? = try {
+        val file = crashReportFile()
+        if (file.exists()) file.readText().also { file.delete() }.ifBlank { null } else null
+    } catch (_: Throwable) {
+        null
+    }
+
+    @Composable
+    private fun CrashReportDialog(report: String) {
+        val context = LocalContext.current
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { lastCrashReport = null },
+            title = { Text("App closed unexpectedly last time") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text("Copy this report and send it so the problem can be fixed.")
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(report, fontSize = 11.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                    clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("K Universe crash report", report))
+                    Toast.makeText(context, "Crash report copied", Toast.LENGTH_SHORT).show()
+                }) { Text("Copy report") }
+            },
+            dismissButton = {
+                TextButton(onClick = { lastCrashReport = null }) { Text("Close") }
+            }
+        )
     }
 
 
