@@ -23,6 +23,7 @@ import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -2489,7 +2490,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startTelegram() {
-        if (BuildConfig.TG_API_ID == 0) {
+        if (BuildConfig.TG_API_ID <= 0 || BuildConfig.TG_API_HASH.isBlank()) {
             stage = "error"
             message = "API keys missing in this build"
             return
@@ -3684,7 +3685,7 @@ class MainActivity : ComponentActivity() {
             return
         }
 
-        BackHandler { iptvOpen = false }
+        BackHandler { openMediaHub() }
 
         Column(
             modifier = Modifier
@@ -4195,7 +4196,7 @@ class MainActivity : ComponentActivity() {
         var playlistUrl by remember { mutableStateOf(iptvPlaylistUrl) }
         val scope = rememberCoroutineScope()
 
-        BackHandler { settingsOpen = false }
+        BackHandler { openMediaHub() }
 
         Column(
             modifier = Modifier
@@ -4211,7 +4212,7 @@ class MainActivity : ComponentActivity() {
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text("Settings", style = MaterialTheme.typography.headlineMedium)
-                TextButton(onClick = { settingsOpen = false }) {
+                TextButton(onClick = { openMediaHub() }) {
                     Text("Home")
                 }
             }
@@ -4462,6 +4463,24 @@ class MainActivity : ComponentActivity() {
         selectedBrowserUrl = url
         radioOnlyMode = radioOnly
         browserOpen = true
+    }
+
+    private fun openMediaHub() {
+        clearPrimaryScreenRoutes()
+        radioOnlyMode = false
+        mediaHubOpen = true
+    }
+
+    private fun openMediaDestination(destination: String) {
+        clearPrimaryScreenRoutes()
+        radioOnlyMode = false
+        when (destination) {
+            "iptv" -> iptvOpen = true
+            "radio" -> malayalamRadioOpen = true
+            "telegram" -> telegramLoginOpen = true
+            "settings" -> settingsOpen = true
+            else -> mediaHubOpen = true
+        }
     }
 
     private fun openBrowserHome() {
@@ -5657,7 +5676,7 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = { mediaHubOpen = false; settingsOpen = true }) {
+                    TextButton(onClick = { openMediaDestination("settings") }) {
                         Text("Settings")
                     }
                     TextButton(onClick = {
@@ -5671,7 +5690,7 @@ class MainActivity : ComponentActivity() {
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(modifier = Modifier.fillMaxWidth().clickable { openMediaDestination("iptv") }) {
                 Column(modifier = Modifier.padding(ui.cardPadding)) {
                     Text("IPTV", style = MaterialTheme.typography.titleLarge)
                     Spacer(modifier = Modifier.height(6.dp))
@@ -5682,8 +5701,7 @@ class MainActivity : ComponentActivity() {
                     Spacer(modifier = Modifier.height(14.dp))
                     Button(
                         onClick = {
-                            mediaHubOpen = false
-                            iptvOpen = true
+                            openMediaDestination("iptv")
                         }
                     ) {
                         Text("Open IPTV")
@@ -5732,7 +5750,7 @@ class MainActivity : ComponentActivity() {
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(modifier = Modifier.fillMaxWidth().clickable { openMediaDestination("radio") }) {
                 Column(modifier = Modifier.padding(ui.cardPadding)) {
                     Text("Malayalam Radio", style = MaterialTheme.typography.titleLarge)
                     Spacer(modifier = Modifier.height(6.dp))
@@ -5742,8 +5760,7 @@ class MainActivity : ComponentActivity() {
                     )
                     Spacer(modifier = Modifier.height(14.dp))
                     Button(onClick = {
-                        mediaHubOpen = false
-                        malayalamRadioOpen = true
+                        openMediaDestination("radio")
                     }) {
                         Text("Open Malayalam Radio")
                     }
@@ -5752,7 +5769,7 @@ class MainActivity : ComponentActivity() {
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(modifier = Modifier.fillMaxWidth().clickable { openMediaDestination("telegram") }) {
                 Column(modifier = Modifier.padding(ui.cardPadding)) {
                     Text("Telegram Videos", style = MaterialTheme.typography.titleLarge)
                     Spacer(modifier = Modifier.height(6.dp))
@@ -5763,8 +5780,7 @@ class MainActivity : ComponentActivity() {
                     Spacer(modifier = Modifier.height(14.dp))
                     Button(
                         onClick = {
-                            mediaHubOpen = false
-                            telegramLoginOpen = true
+                            openMediaDestination("telegram")
                         }
                     ) {
                         Text("Telegram Login")
@@ -5897,6 +5913,7 @@ class MainActivity : ComponentActivity() {
         val initialUrl = selectedBrowserUrl ?: "https://www.google.com"
         var urlText by remember(initialUrl) { mutableStateOf(initialUrl) }
         var searchQuery by remember { mutableStateOf("") }
+        var pageError by remember(initialUrl) { mutableStateOf<String?>(null) }
         var browserStartUrl by remember(initialUrl) { mutableStateOf(initialUrl) }
         var browserHome by remember(initialUrl) { mutableStateOf(selectedBrowserUrl == null) }
         var browserView by remember { mutableStateOf<WebView?>(null) }
@@ -6019,8 +6036,7 @@ class MainActivity : ComponentActivity() {
                 urlText = initialUrl
             } else {
                 selectedBrowserUrl = null
-                radioOnlyMode = false
-                browserOpen = false
+                openMediaHub()
             }
         }
 
@@ -6125,6 +6141,25 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                if (pageError != null) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                        Text(pageError.orEmpty(), color = MaterialTheme.colorScheme.error)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = { pageError = null; browserView?.reload() }) {
+                                Text("Retry")
+                            }
+                            TextButton(onClick = {
+                                runCatching {
+                                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(urlText)))
+                                }.onFailure { pageError = "No external browser is available." }
+                            }) {
+                                Text("Open in browser")
+                            }
+                            TextButton(onClick = { openMediaHub() }) { Text("Back to Media") }
+                        }
+                    }
+                }
+
                 AndroidView(
                 factory = { viewContext ->
                     WebView(viewContext).apply {
@@ -6160,6 +6195,33 @@ class MainActivity : ComponentActivity() {
                             showTorrentSource(url, assumeTorrent = isTorrentDownload)
                         }
                         webViewClient = object : WebViewClient() {
+                            override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                                pageError = null
+                                super.onPageStarted(view, url, favicon)
+                            }
+
+                            override fun onReceivedError(
+                                view: WebView,
+                                request: WebResourceRequest,
+                                error: WebResourceError
+                            ) {
+                                if (request.isForMainFrame) {
+                                    pageError = "Could not load this page. Check your connection and try again."
+                                }
+                                super.onReceivedError(view, request, error)
+                            }
+
+                            override fun onReceivedHttpError(
+                                view: WebView,
+                                request: WebResourceRequest,
+                                errorResponse: WebResourceResponse
+                            ) {
+                                if (request.isForMainFrame) {
+                                    pageError = "The server returned HTTP " + errorResponse.statusCode + ". Try again or open in your browser."
+                                }
+                                super.onReceivedHttpError(view, request, errorResponse)
+                            }
+
                             override fun shouldOverrideUrlLoading(
                                 view: WebView,
                                 request: WebResourceRequest
@@ -6312,7 +6374,7 @@ class MainActivity : ComponentActivity() {
 
                         if (current == null) {
                             MediaPlayButton(
-                                onClick = { mediaHubOpen = true }
+                                onClick = { openMediaHub() }
                             )
 
                             Spacer(modifier = Modifier.height(12.dp))
@@ -6407,7 +6469,7 @@ class MainActivity : ComponentActivity() {
                         }
 
                         MediaPlayButton(
-                            onClick = { mediaHubOpen = true }
+                            onClick = { openMediaHub() }
                         )
 
                         Spacer(
