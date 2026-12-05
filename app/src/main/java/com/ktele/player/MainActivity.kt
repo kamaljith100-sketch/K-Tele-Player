@@ -91,6 +91,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.Modifier
@@ -466,6 +470,225 @@ private fun parseMusicSongResult(
         language = language,
         description = description
     )
+}
+
+private fun decodeMusicText(value: String): String =
+    if ('&' !in value) value
+    else android.text.Html.fromHtml(value, android.text.Html.FROM_HTML_MODE_LEGACY).toString()
+
+private fun loadMusicHomeSongs(query: String, limit: Int): List<KUniverseSong> {
+    val payload = musicApiJson(
+        MUSIC_API_BASE_URL + "/search/songs?query=" + Uri.encode(query) + "&page=0&limit=" + limit
+    ) ?: return emptyList()
+    val results = payload.optJSONObject("data")?.optJSONArray("results") ?: return emptyList()
+    return buildList {
+        for (index in 0 until results.length()) {
+            val song = results.optJSONObject(index)?.let { parseMusicSongResult(it) } ?: continue
+            add(song.copy(title = decodeMusicText(song.title), artist = decodeMusicText(song.artist)))
+        }
+    }
+}
+
+@Composable
+private fun MusicHomeContent(
+    speedSongs: List<KUniverseSong>,
+    suggestedSongs: List<KUniverseSong>,
+    loading: Boolean,
+    menuSongKey: String?,
+    songKey: (KUniverseSong) -> String,
+    isLiked: (KUniverseSong) -> Boolean,
+    onMenuChange: (String?) -> Unit,
+    onPlay: (KUniverseSong, List<KUniverseSong>) -> Unit,
+    onToggleLike: (KUniverseSong) -> Unit,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (loading && speedSongs.isEmpty() && suggestedSongs.isEmpty()) {
+        Box(modifier = modifier, contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = Color(0xFF50E879))
+        }
+        return
+    }
+    if (speedSongs.isEmpty() && suggestedSongs.isEmpty()) {
+        Column(
+            modifier = modifier.padding(24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text("Songs could not be loaded. Check your internet connection.", color = Color(0xFFB4D6B8))
+            Spacer(modifier = Modifier.height(12.dp))
+            Button(onClick = onRetry) { Text("Retry") }
+        }
+        return
+    }
+    val tileSize = 124.dp
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(bottom = 16.dp)
+    ) {
+        if (speedSongs.isNotEmpty()) {
+            item(key = "speed-title") {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Speed List", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text("Swipe →", color = Color(0xFFB0B4C0), fontSize = 14.sp)
+                }
+            }
+            item(key = "speed-grid") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(speedSongs.chunked(3)) { column ->
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            column.forEach { song ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(tileSize)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color(0xFF1A1A1A))
+                                        .clickable { onPlay(song, speedSongs) }
+                                ) {
+                                    if (song.imageUrl != null) {
+                                        AsyncImage(
+                                            model = song.imageUrl,
+                                            contentDescription = song.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        AppLogo(modifier = Modifier.fillMaxSize().padding(24.dp))
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    0.45f to Color.Transparent,
+                                                    1f to Color(0xD0000000)
+                                                )
+                                            )
+                                    )
+                                    Column(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomStart)
+                                            .padding(horizontal = 8.dp, vertical = 8.dp)
+                                    ) {
+                                        Text(
+                                            song.artist.uppercase(),
+                                            color = Color(0xFFD6D6D6),
+                                            fontSize = 9.sp,
+                                            letterSpacing = 1.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            song.title,
+                                            color = Color.White,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (suggestedSongs.isNotEmpty()) {
+            item(key = "suggested-title") {
+                Text(
+                    "Suggested for You",
+                    color = Color.White,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 26.dp, bottom = 10.dp)
+                )
+            }
+            items(suggestedSongs.chunked(2)) { pair ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    pair.forEach { song ->
+                        val key = songKey(song)
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (menuSongKey == key) Color(0xFF3A4152) else Color.Transparent)
+                                .clickable { onPlay(song, suggestedSongs) }
+                                .padding(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (song.imageUrl != null) {
+                                AsyncImage(
+                                    model = song.imageUrl,
+                                    contentDescription = song.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(52.dp).clip(RoundedCornerShape(4.dp))
+                                )
+                            } else {
+                                AppLogo(modifier = Modifier.size(52.dp))
+                            }
+                            Column(modifier = Modifier.weight(1f).padding(start = 10.dp)) {
+                                Text(
+                                    song.artist.uppercase(),
+                                    color = Color(0xFFB0B4C0),
+                                    fontSize = 10.sp,
+                                    letterSpacing = 1.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    song.title,
+                                    color = Color.White,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Box {
+                                TextButton(
+                                    onClick = { onMenuChange(if (menuSongKey == key) null else key) },
+                                    contentPadding = PaddingValues(0.dp),
+                                    modifier = Modifier.width(28.dp)
+                                ) {
+                                    Text("⋮", color = Color.White, fontSize = 20.sp)
+                                }
+                                DropdownMenu(
+                                    expanded = menuSongKey == key,
+                                    onDismissRequest = { onMenuChange(null) }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Play") },
+                                        onClick = {
+                                            onMenuChange(null)
+                                            onPlay(song, suggestedSongs)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(if (isLiked(song)) "Remove from Liked Songs" else "Add to Liked Songs") },
+                                        onClick = {
+                                            onToggleLike(song)
+                                            onMenuChange(null)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    }
 }
 
 private fun loadMusicCollectionSongs(collection: KUniverseSong): List<KUniverseSong> {
@@ -4629,6 +4852,12 @@ class MainActivity : ComponentActivity() {
            val browseSearchFocusRequester = remember { FocusRequester() }
           var musicWebView by remember { mutableStateOf<WebView?>(null) }
           var musicRendererGone by remember { mutableStateOf(false) }
+          var musicTab by remember { mutableStateOf("home") }
+          var homeSpeedSongs by remember { mutableStateOf<List<KUniverseSong>>(emptyList()) }
+          var homeSuggestedSongs by remember { mutableStateOf<List<KUniverseSong>>(emptyList()) }
+          var homeLoading by remember { mutableStateOf(true) }
+          var homeLoadAttempt by remember { mutableStateOf(0) }
+          var homeMenuSongKey by remember { mutableStateOf<String?>(null) }
           val musicContext = LocalContext.current
           val musicScope = rememberCoroutineScope()
           val musicPlayer = remember(musicContext) {
@@ -4762,6 +4991,7 @@ class MainActivity : ComponentActivity() {
                }
 
                if (queryOverride != null) browseSearchQuery = query
+               musicTab = "search"
                browseSearchSubmitted = true
                browseSearchLoading = true
                browseSearchMessage = null
@@ -4782,6 +5012,7 @@ class MainActivity : ComponentActivity() {
 
            fun openSong(song: KUniverseSong) {
                if (song.resultType != "song") {
+                   musicTab = "search"
                    browseSearchQuery = song.title
                    browseSearchSubmitted = true
                    browseSearchLoading = true
@@ -4907,6 +5138,7 @@ class MainActivity : ComponentActivity() {
 
           BackHandler {
               when {
+                  musicMode == "browse" && musicTab == "search" -> musicTab = "home"
                   musicMode == "browse" && musicWebView?.canGoBack() == true -> musicWebView?.goBack()
                   musicMode == "now" -> musicMode = "browse"
                   else -> closeMusicBrowser()
@@ -4971,6 +5203,23 @@ class MainActivity : ComponentActivity() {
                   }
               }
               lyricsLoading = false
+          }
+
+          LaunchedEffect(homeLoadAttempt) {
+              homeLoading = true
+              val (speed, suggested) = withContext(Dispatchers.IO) {
+                  val latest = loadMusicHomeSongs("latest malayalam songs", 30)
+                  val tamil = loadMusicHomeSongs("latest tamil songs", 15)
+                  val speedList = (latest.take(18) + tamil.take(9)).distinctBy { musicSongKey(it) }
+                  val hits = loadMusicHomeSongs("malayalam hits", 20) + loadMusicHomeSongs("tamil hits", 20)
+                  val used = speedList.map { musicSongKey(it) }.toSet()
+                  val suggestedList = hits.shuffled().filterNot { musicSongKey(it) in used }
+                      .distinctBy { musicSongKey(it) }.take(20)
+                  speedList to suggestedList
+              }
+              homeSpeedSongs = speed
+              homeSuggestedSongs = suggested
+              homeLoading = false
           }
 
           when (musicMode) {
@@ -5343,10 +5592,15 @@ class MainActivity : ComponentActivity() {
                           TextButton(onClick = { closeMusicBrowser() }) { Text("‹", color = Color.White, fontSize = 30.sp) }
                           AppLogo(modifier = Modifier.size(32.dp))
                           Text("Browse Music", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).padding(start = 10.dp))
-                           TextButton(onClick = { browseSearchFocusRequester.requestFocus() }) {
+                           TextButton(onClick = { musicTab = "search" }) {
                                Text("Search All Songs", color = Color(0xFF8CF5A7), fontSize = 11.sp)
                           }
                       }
+                      if (musicTab == "search") {
+                       LaunchedEffect(Unit) {
+                           delay(150)
+                           runCatching { browseSearchFocusRequester.requestFocus() }
+                       }
                        OutlinedTextField(
                            value = browseSearchQuery,
                            onValueChange = {
@@ -5399,7 +5653,25 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
-                       if (browseSearchSubmitted) {
+                      }
+                       if (musicTab == "home") {
+                           MusicHomeContent(
+                               speedSongs = homeSpeedSongs,
+                               suggestedSongs = homeSuggestedSongs,
+                               loading = homeLoading,
+                               menuSongKey = homeMenuSongKey,
+                               songKey = { musicSongKey(it) },
+                               isLiked = { song -> likedSongItems.any { musicSongKey(it) == musicSongKey(song) } },
+                               onMenuChange = { homeMenuSongKey = it },
+                               onPlay = { song, list ->
+                                   musicQueue = list
+                                   openSong(song)
+                               },
+                               onToggleLike = { toggleLikedSong(it) },
+                               onRetry = { homeLoadAttempt += 1 },
+                               modifier = Modifier.fillMaxWidth().weight(1f)
+                           )
+                       } else if (browseSearchSubmitted) {
                            if (browseSearchLoading) {
                                Box(
                                    modifier = Modifier.fillMaxWidth().weight(1f),
@@ -5466,6 +5738,13 @@ class MainActivity : ComponentActivity() {
                                        }
                                    }
                                }
+                           }
+                       } else if (musicTab == "search") {
+                           Box(
+                               modifier = Modifier.fillMaxWidth().weight(1f).padding(24.dp),
+                               contentAlignment = Alignment.Center
+                           ) {
+                               Text("Type a song, album, or artist name and tap Search.", color = Color(0xFFB4D6B8))
                            }
                        } else if (musicRendererGone) {
                            Column(
@@ -5565,7 +5844,8 @@ class MainActivity : ComponentActivity() {
                            )
                        }
                       Row(modifier = Modifier.fillMaxWidth().background(Color(0xFF123A23)).padding(vertical = 5.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                         TextButton(onClick = { musicWebView?.reload() }) { Text("⌕  Browse", color = Color.White, fontSize = 12.sp) }
+                         TextButton(onClick = { musicTab = "home" }) { Text("⌂  Home", color = if (musicTab == "home") Color.White else Color(0xFF8CF5A7), fontSize = 12.sp) }
+                         TextButton(onClick = { musicTab = "search" }) { Text("⌕  Search", color = if (musicTab == "search") Color.White else Color(0xFF8CF5A7), fontSize = 12.sp) }
                          TextButton(onClick = { libraryTab = "liked"; musicMode = "library" }) { Text("♥  Library", color = Color(0xFF8CF5A7), fontSize = 12.sp) }
                           TextButton(onClick = { closeMusicBrowser() }) { Text("‹  Media", color = Color(0xFFBDBDBD), fontSize = 12.sp) }
                       }
