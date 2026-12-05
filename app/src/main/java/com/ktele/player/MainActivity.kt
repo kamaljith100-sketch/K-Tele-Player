@@ -5494,6 +5494,17 @@ class MainActivity : ComponentActivity() {
                                        settings.allowFileAccess = true
                                        webChromeClient = WebChromeClient()
                                        webViewClient = object : WebViewClient() {
+                                           // shouldInterceptRequest runs on a background thread, where
+                                           // WebView.getUrl() is not allowed (it crashes on Android 16).
+                                           @Volatile private var currentPageUrl: String = MUSIC_SITE_URL
+                                           override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                                               currentPageUrl = url
+                                               super.onPageStarted(view, url, favicon)
+                                           }
+                                           override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                                               currentPageUrl = url
+                                               super.doUpdateVisitedHistory(view, url, isReload)
+                                           }
                                            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                                                // Without this, Android closes the whole app when the page's renderer stops.
                                                recordWebViewRendererGone("Music", view.url, detail)
@@ -5520,7 +5531,7 @@ class MainActivity : ComponentActivity() {
                                                return scheme != "http" && scheme != "https"
                                            }
                                            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                                               if (!isAutoEmbedUrl(view.url?.toString().orEmpty()) &&
+                                               if (!isAutoEmbedUrl(currentPageUrl) &&
                                                     !isAutoEmbedUrl(request.url.toString()) &&
                                                     isBlockedAdRequest(request.url.toString())) {
                                                     return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
@@ -5529,7 +5540,7 @@ class MainActivity : ComponentActivity() {
                                            }
                                            @Suppress("DEPRECATION")
                                            override fun shouldInterceptRequest(view: WebView, url: String): WebResourceResponse? {
-                                               if (!isAutoEmbedUrl(view.url?.toString().orEmpty()) &&
+                                               if (!isAutoEmbedUrl(currentPageUrl) &&
                                                 !isAutoEmbedUrl(url) &&
                                                 isBlockedAdRequest(url)) return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
                                                return super.shouldInterceptRequest(view, url)
@@ -6305,6 +6316,15 @@ class MainActivity : ComponentActivity() {
                             showTorrentSource(url, assumeTorrent = isTorrentDownload)
                         }
                         webViewClient = object : WebViewClient() {
+                            // shouldInterceptRequest runs on a background thread, where
+                            // WebView.getUrl() is not allowed (it crashes on Android 16).
+                            @Volatile private var currentPageUrl: String = ""
+
+                            override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                                currentPageUrl = url
+                                super.doUpdateVisitedHistory(view, url, isReload)
+                            }
+
                             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                                 // Keep the app open if the website's renderer stops.
                                 recordWebViewRendererGone("Browser", view.url, detail)
@@ -6315,6 +6335,7 @@ class MainActivity : ComponentActivity() {
                             }
 
                             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                                currentPageUrl = url
                                 pageError = null
                                 super.onPageStarted(view, url, favicon)
                             }
@@ -6378,7 +6399,7 @@ class MainActivity : ComponentActivity() {
                                 request: WebResourceRequest
                             ): WebResourceResponse? {
                                 val url = request.url.toString()
-                                if (!isAutoEmbedUrl(view.url?.toString().orEmpty()) &&
+                                if (!isAutoEmbedUrl(currentPageUrl) &&
                                     !isAutoEmbedUrl(url) &&
                                     isBlockedAdRequest(url)) {
                                     return WebResourceResponse(
@@ -6398,7 +6419,7 @@ class MainActivity : ComponentActivity() {
                                 view: WebView,
                                 url: String
                             ): WebResourceResponse? {
-                                if (!isAutoEmbedUrl(view.url?.toString().orEmpty()) &&
+                                if (!isAutoEmbedUrl(currentPageUrl) &&
                                     !isAutoEmbedUrl(url) &&
                                     isBlockedAdRequest(url)) {
                                     return WebResourceResponse(
