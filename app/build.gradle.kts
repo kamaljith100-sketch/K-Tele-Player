@@ -24,7 +24,7 @@ android {
         versionCode = 2
         versionName = "1.0.1"
 
-        buildConfigField("int", "TG_API_ID", tgApiId)
+        buildConfigField("int", "TG_API_ID", tgApiId.toString())
         buildConfigField("String", "TG_API_HASH", "\"$tgApiHash\"")
     }
 
