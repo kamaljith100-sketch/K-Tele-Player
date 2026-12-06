@@ -3713,7 +3713,8 @@ class MainActivity : ComponentActivity() {
                             stremioCatalogOpen = false
                             mediaHubOpen = true
                         },
-                        onPlay = { source ->
+                        onPlay = { source -> openMagnetWithExternalPlayer(source) },
+                        onInAppPlay = { source ->
                             showTorrentSource(
                                 rawUrl = source.magnet,
                                 assumeTorrent = true,
@@ -3722,8 +3723,7 @@ class MainActivity : ComponentActivity() {
                                 audioQualities = source.audioQualities
                             )
                             startTorrent(download = false)
-                        },
-                        onOpenMagnet = { source -> openMagnetWithExternalPlayer(source) }
+                        }
                     )
                     if (torrentSourceUrl != null) TorrentSourceDialog()
                 }
