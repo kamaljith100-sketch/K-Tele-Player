@@ -1324,7 +1324,6 @@ private fun formatMusicTime(milliseconds: Long): String {
 
 private const val MALAYALAM_RADIO_URL = "https://radiosindia.com/malayalamradio.html"
 private const val TAMIL_RADIO_URL = "https://radiosindia.com/tamilfm.html"
-private const val TORRENT_MOVIES_URL = "http://127.0.0.1:8765/"
 private const val MUSIC_SITE_URL = "https://listenfree.in/"
 
 private val MALAYALAM_RADIO_STREAM_EXTENSIONS = listOf(
@@ -1960,7 +1959,9 @@ data class VideoItem(
     val fileId: Int,
     val size: Long,
     val localPath: String? = null,
-    val torrent: Torrent? = null
+    val torrent: Torrent? = null,
+    val videoQuality: String = "",
+    val audioQualities: List<String> = emptyList()
 )
 
 // Keep player startup and rebuffer thresholds explicit.
@@ -2932,6 +2933,7 @@ class MainActivity : ComponentActivity() {
     private var homeOpen by mutableStateOf(false)
     private var menuOpen by mutableStateOf(true)
     private var mediaHubOpen by mutableStateOf(false)
+    private var stremioCatalogOpen by mutableStateOf(false)
     private var torrentHubOpen by mutableStateOf(false)
     private var telegramLoginOpen by mutableStateOf(false)
     private var iptvPlaylistUrl by mutableStateOf(DEFAULT_IPTV_PLAYLIST_URL)
@@ -2942,6 +2944,8 @@ class MainActivity : ComponentActivity() {
     private var torrentSourceUrl by mutableStateOf<String?>(null)
     private var torrentSourceTitle by mutableStateOf("")
     private var torrentSourceSize by mutableStateOf("Torrent source")
+    private var torrentSourceVideoQuality by mutableStateOf("")
+    private var torrentSourceAudioQualities by mutableStateOf<List<String>>(emptyList())
     private var torrentPreparing by mutableStateOf(false)
     private var torrentDownloadMode by mutableStateOf(false)
     private var torrentProgress by mutableStateOf(0)
@@ -3129,7 +3133,9 @@ class MainActivity : ComponentActivity() {
                                     fileId = -1,
                                     size = bytes,
                                     localPath = videoFile.absolutePath,
-                                    torrent = readyTorrent
+                                    torrent = readyTorrent,
+                                    videoQuality = torrentSourceVideoQuality,
+                                    audioQualities = torrentSourceAudioQualities
                                 )
                                 torrentSourceUrl = null
                             } else {
@@ -3579,10 +3585,18 @@ class MainActivity : ComponentActivity() {
     }
 
 
-    private fun showTorrentSource(rawUrl: String, assumeTorrent: Boolean = false) {
+    private fun showTorrentSource(
+        rawUrl: String,
+        assumeTorrent: Boolean = false,
+        titleOverride: String? = null,
+        videoQuality: String = "",
+        audioQualities: List<String> = emptyList()
+    ) {
         val value = if (assumeTorrent) rawUrl.trim() else normalizeTorrentSource(rawUrl) ?: return
         torrentSourceUrl = value
-        torrentSourceTitle = torrentTitle(value)
+        torrentSourceTitle = titleOverride?.takeIf { it.isNotBlank() } ?: torrentTitle(value)
+        torrentSourceVideoQuality = videoQuality
+        torrentSourceAudioQualities = audioQualities
         torrentSourceSize = if (value.startsWith("magnet:", ignoreCase = true)) {
             val bytes = magnetQueryParameter(value, "xl")?.toLongOrNull()
             if (bytes != null) {
@@ -3698,6 +3712,28 @@ class MainActivity : ComponentActivity() {
             homeOpen -> HomeScreen()
             menuOpen -> MainMenuScreen()
             mediaHubOpen -> MediaHubScreen()
+            stremioCatalogOpen -> {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    StremioCatalogScreen(
+                        onBack = {
+                            stremioCatalogOpen = false
+                            mediaHubOpen = true
+                        },
+                        onPlay = { source ->
+                            showTorrentSource(
+                                rawUrl = source.magnet,
+                                assumeTorrent = true,
+                                titleOverride = source.title,
+                                videoQuality = source.videoQuality,
+                                audioQualities = source.audioQualities
+                            )
+                            startTorrent(download = false)
+                        },
+                        onOpenMagnet = { source -> openMagnetWithExternalPlayer(source) }
+                    )
+                    if (torrentSourceUrl != null) TorrentSourceDialog()
+                }
+            }
             torrentHubOpen -> {
                 Box(modifier = Modifier.fillMaxSize()) {
                     KtorrScreen()
@@ -3754,6 +3790,9 @@ class MainActivity : ComponentActivity() {
         var error by remember {
             mutableStateOf("")
         }
+        var qualityOverlayVisible by remember(item.fileId) { mutableStateOf(true) }
+        var activeVideoQuality by remember(item.fileId) { mutableStateOf(item.videoQuality) }
+        var activeAudioQuality by remember(item.fileId) { mutableStateOf(item.audioQualities.joinToString(" · ")) }
 
         var playbackState by remember(item.fileId) {
             mutableStateOf(Player.STATE_BUFFERING)
@@ -3984,6 +4023,32 @@ class MainActivity : ComponentActivity() {
 
                 playbackState = currentState
                 isVideoPlaying = player.isPlaying
+                player.videoFormat?.height?.takeIf { it > 0 }?.let { height ->
+                    activeVideoQuality = when {
+                        height >= 2160 -> "4K"
+                        height >= 1080 -> "1080p"
+                        height >= 720 -> "720p"
+                        else -> height.toString() + "p"
+                    }
+                }
+                player.audioFormat?.let { format ->
+                    val codecText = ((format.sampleMimeType ?: "") + " " + (format.codecs ?: "")).lowercase()
+                    val codec = when {
+                        codecText.contains("eac3-joc") || codecText.contains("atmos") -> "Dolby Atmos"
+                        codecText.contains("dts") -> "DTS"
+                        codecText.contains("ac-3") || codecText.contains("eac3") || codecText.contains("dolby") -> "Dolby"
+                        codecText.contains("mp4a") || codecText.contains("aac") -> "AAC"
+                        else -> ""
+                    }
+                    val channels = when {
+                        format.channelCount >= 8 -> "7.1"
+                        format.channelCount >= 6 -> "5.1"
+                        format.channelCount == 2 -> "2.0"
+                        else -> ""
+                    }
+                    val detected = listOf(codec, channels).filter { it.isNotBlank() }.distinct().joinToString(" · ")
+                    if (detected.isNotBlank()) activeAudioQuality = detected
+                }
                 if (isVideoPlaying) {
                     showSubtitleColorOptions = false
                 }
@@ -4058,6 +4123,9 @@ class MainActivity : ComponentActivity() {
                         )
                         keepScreenOn = true
                         useController = true
+                        setControllerVisibilityListener { visibility ->
+                            qualityOverlayVisible = visibility == View.VISIBLE
+                        }
                         resizeMode =
                             AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                     }
@@ -4069,6 +4137,25 @@ class MainActivity : ComponentActivity() {
                 },
                 modifier = Modifier.fillMaxSize()
             )
+
+            if (qualityOverlayVisible && (activeVideoQuality.isNotBlank() || activeAudioQuality.isNotBlank())) {
+                Surface(
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 18.dp, start = 16.dp, end = 16.dp),
+                    color = Color(0xD9090D15),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Column {
+                            Text("VIDEO", color = Color(0xFF75B7FF), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text(activeVideoQuality.ifBlank { "Detecting" }, color = Color.White, fontSize = 13.sp)
+                        }
+                        Column {
+                            Text("AUDIO", color = Color(0xFFFFB86B), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text(activeAudioQuality.ifBlank { "Detecting" }, color = Color.White, fontSize = 13.sp)
+                        }
+                    }
+                }
+            }
 
             Column(
                 modifier = Modifier
@@ -4919,7 +5006,7 @@ class MainActivity : ComponentActivity() {
                         onClick = onOpenPage,
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
                     ) {
-                        Text("Open station")
+                        Text(if (station.name == "Radio Mango") "Mango page" else "Open station")
                     }
                     TextButton(
                         onClick = onToggleFavorite,
@@ -5239,6 +5326,7 @@ class MainActivity : ComponentActivity() {
         homeOpen = false
         menuOpen = false
         mediaHubOpen = false
+        stremioCatalogOpen = false
         torrentHubOpen = false
         musicBrowserOpen = false
         malayalamRadioOpen = false
@@ -5298,6 +5386,29 @@ class MainActivity : ComponentActivity() {
         selectedBrowserUrl = null
         radioOnlyMode = false
         torrentHubOpen = true
+    }
+
+    private fun openStremioCatalog() {
+        clearPrimaryScreenRoutes()
+        selectedBrowserUrl = null
+        radioOnlyMode = false
+        stremioCatalogOpen = true
+    }
+
+    private fun openMagnetWithExternalPlayer(source: StremioPlaybackSource) {
+        try {
+            val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(source.magnet))
+            startActivity(Intent.createChooser(viewIntent, "Choose Magnet Player"))
+        } catch (exception: Exception) {
+            showTorrentSource(
+                rawUrl = source.magnet,
+                assumeTorrent = true,
+                titleOverride = source.title,
+                videoQuality = source.videoQuality,
+                audioQualities = source.audioQualities
+            )
+            torrentError = "No external app handles magnet links. Use built-in Play or install Magnet Player."
+        }
     }
 
 
@@ -6677,21 +6788,21 @@ class MainActivity : ComponentActivity() {
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { openInAppBrowser(TORRENT_MOVIES_URL) }
+                    .clickable { openStremioCatalog() }
             ) {
                 Column(modifier = Modifier.padding(ui.cardPadding)) {
                     Text("Torrent Live Movies & Series", style = MaterialTheme.typography.titleLarge)
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        "Open the movie and series website inside the app.",
+                        "Browse Nuvio catalogs and play Torrentio streams with Magnet Player.",
                         color = Color(0xFFB9C2D0)
                     )
                     Spacer(modifier = Modifier.height(14.dp))
                     Button(
-                        onClick = { openInAppBrowser(TORRENT_MOVIES_URL) },
+                        onClick = { openStremioCatalog() },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Open Torrent Live Movies & Series")
+                        Text("Browse Movies & Series")
                     }
                 }
             }
@@ -6700,34 +6811,15 @@ class MainActivity : ComponentActivity() {
 
             Card(modifier = Modifier.fillMaxWidth().clickable { openMediaDestination("radio") }) {
                 Column(modifier = Modifier.padding(ui.cardPadding)) {
-                    Text("Malayalam Radio", style = MaterialTheme.typography.titleLarge)
+                    Text("Radio", style = MaterialTheme.typography.titleLarge)
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        "പേര്, ചിത്രം, Play/Pause ബട്ടൺ എന്നിവയോടെ മലയാളം റേഡിയോ കേൾക്കാം.",
+                        "മലയാളം, തമിഴ് FM സ്റ്റേഷനുകൾ ഒരൊറ്റ Radio ഭാഗത്ത് കേൾക്കാം.",
                         color = Color(0xFFB9C2D0)
                     )
                     Spacer(modifier = Modifier.height(14.dp))
-                    Button(onClick = {
-                        openMediaDestination("radio")
-                    }) {
-                        Text("Open Malayalam Radio")
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Card(modifier = Modifier.fillMaxWidth().clickable { openMediaDestination("tamil-radio") }) {
-                Column(modifier = Modifier.padding(ui.cardPadding)) {
-                    Text("Tamil Radio", style = MaterialTheme.typography.titleLarge)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        "9 Tamil FM stations with a separate station list and player.",
-                        color = Color(0xFFB9C2D0)
-                    )
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Button(onClick = { openMediaDestination("tamil-radio") }) {
-                        Text("Open Tamil Radio")
+                    Button(onClick = { openMediaDestination("radio") }) {
+                        Text("Open Radio")
                     }
                 }
             }
