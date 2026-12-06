@@ -6966,6 +6966,7 @@ class MainActivity : ComponentActivity() {
         val bookmarkPreferences = remember(browserContext) {
             browserContext.getSharedPreferences("browser_bookmarks", Context.MODE_PRIVATE)
         }
+        val defaultMovieForumBookmark = "https://www.1tamilmv.fr/index.php?/forums/forum/36-web-hd-itunes-hd-bluray/"
         val initialUrl = selectedBrowserUrl ?: "https://www.google.com"
         var urlText by remember(initialUrl) { mutableStateOf(initialUrl) }
         var searchQuery by remember { mutableStateOf("") }
@@ -7080,6 +7081,15 @@ class MainActivity : ComponentActivity() {
             persistBookmarks(updated)
         }
 
+        LaunchedEffect(bookmarkPreferences) {
+            val saved = bookmarkPreferences.getStringSet("urls", emptySet()).orEmpty()
+            if (defaultMovieForumBookmark !in saved) {
+                val updated = (saved.toList() + defaultMovieForumBookmark).distinct()
+                bookmarks = updated
+                persistBookmarks(updated)
+            }
+        }
+
         BackHandler {
             val view = browserView
             if (view?.canGoBack() == true) {
@@ -7158,7 +7168,12 @@ class MainActivity : ComponentActivity() {
                                             onClick = { openUrl(bookmark, null) },
                                             modifier = Modifier.weight(1f)
                                         ) {
-                                            Text(bookmark, modifier = Modifier.fillMaxWidth())
+                                            Text(
+                                                text = if (bookmark == defaultMovieForumBookmark) "1TamilMV · Web HD, iTunes HD, BluRay" else bookmark,
+                                                modifier = Modifier.fillMaxWidth(),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
                                         TextButton(onClick = { deleteBookmark(bookmark) }) {
                                             Text("Delete")
