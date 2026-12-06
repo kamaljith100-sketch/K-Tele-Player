@@ -6620,6 +6620,11 @@ class MainActivity : ComponentActivity() {
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFFB9C2D0)
                     )
+                    Text(
+                        "Version 4{BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF13CFF0)
+                    )
                 }
                 TextButton(onClick = {
                     mediaHubOpen = false
