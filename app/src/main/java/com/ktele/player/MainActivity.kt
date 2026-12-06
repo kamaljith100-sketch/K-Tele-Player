@@ -6967,6 +6967,7 @@ class MainActivity : ComponentActivity() {
             browserContext.getSharedPreferences("browser_bookmarks", Context.MODE_PRIVATE)
         }
         val defaultMovieForumBookmark = "https://www.1tamilmv.fr/index.php?/forums/forum/36-web-hd-itunes-hd-bluray/"
+        val defaultTamilMvHomeBookmark = "https://www.1tamilmv.fr/"
         val defaultVideoSiteBookmark = "https://www.5movierulz.diamonds/"
         val initialUrl = selectedBrowserUrl ?: "https://www.google.com"
         var urlText by remember(initialUrl) { mutableStateOf(initialUrl) }
@@ -7084,7 +7085,7 @@ class MainActivity : ComponentActivity() {
 
         LaunchedEffect(bookmarkPreferences) {
             val saved = bookmarkPreferences.getStringSet("urls", emptySet()).orEmpty()
-            val defaultBookmarks = listOf(defaultMovieForumBookmark, defaultVideoSiteBookmark)
+            val defaultBookmarks = listOf(defaultMovieForumBookmark, defaultTamilMvHomeBookmark, defaultVideoSiteBookmark)
             val missingBookmarks = defaultBookmarks.filterNot { it in saved }
             if (missingBookmarks.isNotEmpty()) {
                 val updated = (saved.toList() + missingBookmarks).distinct()
@@ -7145,6 +7146,26 @@ class MainActivity : ComponentActivity() {
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text("Quick links", style = MaterialTheme.typography.titleMedium)
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { openUrl(defaultTamilMvHomeBookmark, null) },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                            ) { Text("1TamilMV", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            Button(
+                                onClick = { openUrl(defaultVideoSiteBookmark, null) },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                            ) { Text("5MovieRulz", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Card(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -7174,6 +7195,7 @@ class MainActivity : ComponentActivity() {
                                             Text(
                                                 text = when (bookmark) {
                                                     defaultMovieForumBookmark -> "1TamilMV · Web HD, iTunes HD, BluRay"
+                                                    defaultTamilMvHomeBookmark -> "1TamilMV"
                                                     defaultVideoSiteBookmark -> "5MovieRulz"
                                                     else -> bookmark
                                                 },
