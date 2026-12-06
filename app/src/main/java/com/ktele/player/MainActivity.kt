@@ -2289,6 +2289,23 @@ private fun isBlockedAdRequest(rawUrl: String): Boolean {
     return BLOCKED_AD_HOST_MARKERS.any { host == it || host.endsWith(".$it") } ||
         BLOCKED_AD_PATH_MARKERS.any { lowerUrl.contains(it) }
 }
+private fun isSuspiciousAdLandingUrl(rawUrl: String): Boolean {
+    val value = rawUrl.lowercase()
+    val gambling = listOf("casino", "gambling", "betting", "sportsbook", "slotlounge", "lucky7", "neosurf")
+        .any { value.contains(it) }
+    val promotion = listOf("bonus", "deposit", "play-now", "choose-and-play", "sponsored", "affiliate", "casino-review")
+        .any { value.contains(it) } || (value.contains("best") && value.contains("casino"))
+    return gambling && promotion
+}
+
+private fun isCrossSiteMainFrameNavigation(currentUrl: String, targetUrl: String): Boolean {
+    val currentHost = runCatching { Uri.parse(currentUrl).host?.lowercase() }.getOrNull() ?: return false
+    val targetHost = runCatching { Uri.parse(targetUrl).host?.lowercase() }.getOrNull() ?: return false
+    return currentHost != targetHost &&
+        !currentHost.endsWith(".$targetHost") &&
+        !targetHost.endsWith(".$currentHost")
+}
+
 private const val AUTOEMBED_START_WATCHING_HOOK = """
 (function() {
     if (window.__kteleAutoEmbedStartHook) return;
@@ -2385,6 +2402,34 @@ private const val POPUP_BLOCKER_HOOK = """
         var link = event.target.closest && event.target.closest("a[target=\"_blank\"]");
         if (link) link.removeAttribute("target");
     }, true);
+})();
+"""
+
+private const val PROMOTIONAL_LANDING_BLOCK_HOOK = """
+(function() {
+    if (window.__ktelePromoLandingInstalled) return;
+    window.__ktelePromoLandingInstalled = true;
+    var blocked = false;
+    var scheduled = false;
+    function inspectPage() {
+        if (blocked || !document.documentElement) return;
+        var heading = document.querySelector("h1");
+        var text = ((document.title || "") + " " +
+            (heading ? (heading.innerText || heading.textContent || "") : "") + " " +
+            ((document.body && document.body.innerText) || "").slice(0, 2500)).toLowerCase();
+        var gambling = /\b(casino|casinos|gambling|betting|sportsbook|slot\s?games?|neosurf)\b/i.test(text);
+        var promotion = /\b(choose and play|play now|claim (your )?bonus|deposit bonus|best .{0,40} casinos?|sponsored|affiliate)\b/i.test(text) || /100%\s*up to/i.test(text);
+        if (!gambling || !promotion) return;
+        blocked = true;
+        document.documentElement.innerHTML = '<head><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{margin:0;background:#08080b;color:#fff;font:16px sans-serif;display:grid;min-height:100vh;place-items:center;text-align:center}main{padding:24px}button{background:#13cff0;border:0;border-radius:10px;padding:12px 20px;font-size:16px}</style></head><body><main><h2>Promotional page blocked</h2><p>This in-app browser blocked a gambling or affiliate landing page.</p><button onclick="history.back()">Go back</button></main></body>';
+    }
+    function scheduleInspection() {
+        if (scheduled || blocked) return;
+        scheduled = true;
+        setTimeout(function() { scheduled = false; inspectPage(); }, 250);
+    }
+    inspectPage();
+    new MutationObserver(scheduleInspection).observe(document.documentElement, {childList:true, subtree:true});
 })();
 """
 
@@ -7387,7 +7432,11 @@ class MainActivity : ComponentActivity() {
                                 request: WebResourceRequest
                             ): Boolean {
                                 val url = request.url.toString()
-                                if (isBlockedAdRequest(url)) return true
+                                if (isBlockedAdRequest(url) || isSuspiciousAdLandingUrl(url)) return true
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+                                    request.isForMainFrame && !request.hasGesture &&
+                                    isCrossSiteMainFrameNavigation(currentPageUrl, url)
+                                ) return true
                                 if (radioOnlyMode && !isAllowedMalayalamRadioUrl(url)) return true
                                 if (normalizeTorrentSource(url) != null) {
                                     showTorrentSource(url)
@@ -7404,7 +7453,7 @@ class MainActivity : ComponentActivity() {
                                 view: WebView,
                                 url: String
                             ): Boolean {
-                                if (isBlockedAdRequest(url)) return true
+                                if (isBlockedAdRequest(url) || isSuspiciousAdLandingUrl(url)) return true
                                 if (radioOnlyMode && !isAllowedMalayalamRadioUrl(url)) return true
                                 if (normalizeTorrentSource(url) != null) {
                                     showTorrentSource(url)
@@ -7423,7 +7472,7 @@ class MainActivity : ComponentActivity() {
                                 val url = request.url.toString()
                                 if (!isAutoEmbedUrl(currentPageUrl) &&
                                     !isAutoEmbedUrl(url) &&
-                                    isBlockedAdRequest(url)) {
+                                    (isBlockedAdRequest(url) || isSuspiciousAdLandingUrl(url))) {
                                     return WebResourceResponse(
                                         "text/plain",
                                         "UTF-8",
@@ -7460,6 +7509,7 @@ class MainActivity : ComponentActivity() {
                                 urlText = url
                                 view.evaluateJavascript(TORRENT_LINK_HOOK, null)
                                 view.evaluateJavascript(POPUP_BLOCKER_HOOK, null)
+                                view.evaluateJavascript(PROMOTIONAL_LANDING_BLOCK_HOOK, null)
                                 if (!isAutoEmbedUrl(url)) {
                                                     view.evaluateJavascript(AD_CLEANUP_HOOK, null)
                                                 }
