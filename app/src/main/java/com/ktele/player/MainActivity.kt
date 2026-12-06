@@ -1395,9 +1395,7 @@ private data class OttMovieSource(
 )
 
 private val ottMovieSources = listOf(
-    OttMovieSource("Server 1", "https://watch-v2.autoembed.app/home"),
-    OttMovieSource("Server 2", "https://netmirror.center/"),
-    OttMovieSource("Server 3", "https://cineby.my/movies")
+    OttMovieSource("K Universe", "http://127.0.0.1:8765/")
 )
 
 private data class MalayalamRadioStation(
@@ -6551,7 +6549,7 @@ class MainActivity : ComponentActivity() {
                     Text("OTT Movies", style = MaterialTheme.typography.titleLarge)
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        "Browse OTT movie websites inside the app.",
+                        "Open the K Universe server inside the app.",
                         color = Color(0xFFB9C2D0)
                     )
                     Spacer(modifier = Modifier.height(14.dp))
@@ -6560,7 +6558,19 @@ class MainActivity : ComponentActivity() {
                             onClick = { openInAppBrowser(source.url) },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(source.name, modifier = Modifier.fillMaxWidth())
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.ktele_player_logo),
+                                    contentDescription = source.name,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(source.name)
+                            }
                         }
                     }
                 }
