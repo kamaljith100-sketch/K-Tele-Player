@@ -4115,9 +4115,9 @@ class MainActivity : ComponentActivity() {
                         )
                         keepScreenOn = true
                         useController = true
-                        setControllerVisibilityListener { visibility ->
+                        setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
                             qualityOverlayVisible = visibility == View.VISIBLE
-                        }
+                        })
                         resizeMode =
                             AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                     }
