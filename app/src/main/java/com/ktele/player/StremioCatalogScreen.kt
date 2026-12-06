@@ -236,7 +236,7 @@ private suspend fun loadTorrentioStreams(type: String, id: String): List<Stremio
 }
 
 @Composable
-fun StremioCatalogScreen(onBack: () -> Unit, onPlay: (StremioPlaybackSource) -> Unit, onInAppPlay: (StremioPlaybackSource) -> Unit) {
+fun StremioCatalogScreen(onBack: () -> Unit, onPlay: (StremioPlaybackSource) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var catalogs by remember { mutableStateOf<List<AddonCatalogChoice>>(emptyList()) }
@@ -338,6 +338,11 @@ fun StremioCatalogScreen(onBack: () -> Unit, onPlay: (StremioPlaybackSource) -> 
             scope.launch {
                 try {
                     sources = loadTorrentioStreams("movie", title.id)
+                    videoFilter = when {
+                        sources.any { it.videoQuality == "1080p" } -> "1080p"
+                        sources.any { it.videoQuality == "720p" } -> "720p"
+                        else -> "All"
+                    }
                     if (sources.isEmpty()) error = "Torrentio has no streams for this title."
                 } catch (exception: Exception) {
                     error = "Could not load Torrentio streams: ${exception.message ?: "try again"}"
@@ -358,6 +363,11 @@ fun StremioCatalogScreen(onBack: () -> Unit, onPlay: (StremioPlaybackSource) -> 
         scope.launch {
             try {
                 sources = loadTorrentioStreams("series", episode.id)
+                videoFilter = when {
+                    sources.any { it.videoQuality == "1080p" } -> "1080p"
+                    sources.any { it.videoQuality == "720p" } -> "720p"
+                    else -> "All"
+                }
                 if (sources.isEmpty()) error = "Torrentio has no streams for this episode."
             } catch (exception: Exception) {
                 error = "Could not load Torrentio streams: ${exception.message ?: "try again"}"
@@ -482,6 +492,7 @@ fun StremioCatalogScreen(onBack: () -> Unit, onPlay: (StremioPlaybackSource) -> 
                 }
             }
             if (sources.isNotEmpty()) {
+                if (videoFilter != "All") Text("Recommended in-app quality: $videoFilter. Choose All to see every resolution.", color = Color(0xFFB9C2D0), fontSize = 12.sp)
                 Text("VIDEO QUALITY", color = Color(0xFF75B7FF), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                     FilterPill("All", videoFilter == "All") { videoFilter = "All" }
@@ -494,7 +505,7 @@ fun StremioCatalogScreen(onBack: () -> Unit, onPlay: (StremioPlaybackSource) -> 
                 }
                 Text("Sources · ${filteredSources.size}", color = Color.White, fontWeight = FontWeight.SemiBold)
                 filteredSources.forEach { source ->
-                    SourceCard(source, { onPlay(source) }, { onInAppPlay(source) }, {
+                    SourceCard(source, { onPlay(source) }, {
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         clipboard.setPrimaryClip(ClipData.newPlainText("Magnet link", source.magnet))
                         Toast.makeText(context, "Magnet link copied", Toast.LENGTH_SHORT).show()
@@ -518,7 +529,7 @@ private fun FilterPill(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun SourceCard(source: StremioPlaybackSource, onPlay: () -> Unit, onInAppPlay: () -> Unit, onCopy: () -> Unit) {
+private fun SourceCard(source: StremioPlaybackSource, onPlay: () -> Unit, onCopy: () -> Unit) {
     Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF1B1B1F)), modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(source.title, color = Color.White, fontWeight = FontWeight.Medium, fontSize = 13.sp)
@@ -528,8 +539,7 @@ private fun SourceCard(source: StremioPlaybackSource, onPlay: () -> Unit, onInAp
                 QualityBadge("AUDIO", source.audioQualities.joinToString(" · "), Color(0xFFFFB86B))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Button(onClick = onPlay, modifier = Modifier.weight(1.35f), contentPadding = PaddingValues(horizontal = 7.dp, vertical = 8.dp)) { Text("Play with Magnet", fontSize = 11.sp) }
-                Button(onClick = onInAppPlay, modifier = Modifier.weight(0.75f), contentPadding = PaddingValues(horizontal = 7.dp, vertical = 8.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF292D38))) { Text("In-app", fontSize = 11.sp) }
+                Button(onClick = onPlay, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 7.dp, vertical = 8.dp)) { Text("▶ Play in app", fontSize = 12.sp) }
                 TextButton(onClick = onCopy, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)) { Text("Copy", fontSize = 12.sp) }
             }
         }
