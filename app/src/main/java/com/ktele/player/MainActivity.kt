@@ -6,6 +6,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
+import android.widget.Toast
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -23,8 +24,10 @@ import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.webkit.WebSettings
@@ -44,6 +47,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -51,6 +55,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -87,6 +92,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.Modifier
@@ -151,6 +160,8 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -229,15 +240,27 @@ private class MediaPlaybackNotificationController(
     }
     fun attach(player: Player) {
         if (activePlayer === player) return
-        detach(activePlayer)
+        runCatching { detach(activePlayer) }
         activePlayer = player
-        mediaSession = MediaSession.Builder(activity, player).build()
-        notificationManager.setPlayer(player)
+        // Media controls are optional. A failure here must never close the app.
+        try {
+            mediaSession = MediaSession.Builder(activity, player)
+                .setId("ktele-media-" + System.identityHashCode(player))
+                .build()
+        } catch (error: Throwable) {
+            android.util.Log.e("KTelePlayer", "Media session unavailable", error)
+            mediaSession = null
+        }
+        try {
+            notificationManager.setPlayer(player)
+        } catch (error: Throwable) {
+            android.util.Log.e("KTelePlayer", "Media notification unavailable", error)
+        }
     }
     fun detach(player: Player?) {
         if (player == null || activePlayer !== player) return
-        notificationManager.setPlayer(null)
-        mediaSession?.release()
+        runCatching { notificationManager.setPlayer(null) }
+        runCatching { mediaSession?.release() }
         mediaSession = null
         activePlayer = null
     }
@@ -376,6 +399,19 @@ private data class ResolvedMusicTrack(
     val imageUrl: String?
 )
 
+private data class MusicHomeSection(
+    val title: String,
+    val query: String,
+    val songs: List<KUniverseSong>
+)
+
+private data class MusicHomeData(
+    val speedSongs: List<KUniverseSong>,
+    val suggestedSongs: List<KUniverseSong>,
+    val sections: List<MusicHomeSection>,
+    val artists: List<KUniverseSong>
+)
+
 private const val MUSIC_API_BASE_URL = "https://music-api.albatross0071.workers.dev/api"
 
 
@@ -450,6 +486,488 @@ private fun parseMusicSongResult(
         language = language,
         description = description
     )
+}
+
+private fun decodeMusicText(value: String): String =
+    if ('&' !in value) value
+    else android.text.Html.fromHtml(value, android.text.Html.FROM_HTML_MODE_LEGACY).toString()
+
+private fun loadMusicHomeSongs(query: String, limit: Int): List<KUniverseSong> {
+    val payload = musicApiJson(
+        MUSIC_API_BASE_URL + "/search/songs?query=" + Uri.encode(query) + "&page=0&limit=" + limit
+    ) ?: return emptyList()
+    val results = payload.optJSONObject("data")?.optJSONArray("results") ?: return emptyList()
+    return buildList {
+        for (index in 0 until results.length()) {
+            val song = results.optJSONObject(index)?.let { parseMusicSongResult(it) } ?: continue
+            add(song.copy(title = decodeMusicText(song.title), artist = decodeMusicText(song.artist)))
+        }
+    }
+}
+
+private fun loadMusicHomeArtist(query: String): KUniverseSong? {
+    val payload = musicApiJson(
+        MUSIC_API_BASE_URL + "/search/artists?query=" + Uri.encode(query) + "&page=0&limit=3"
+    ) ?: return null
+    val results = payload.optJSONObject("data")?.optJSONArray("results") ?: return null
+    val normalizedQuery = query.replace(".", "").replace(",", "").trim()
+    val match = (0 until results.length())
+        .mapNotNull { results.optJSONObject(it) }
+        .firstOrNull {
+            it.optString("name").replace(".", "").replace(",", "").contains(normalizedQuery, ignoreCase = true)
+        } ?: results.optJSONObject(0) ?: return null
+    val name = decodeMusicText(match.optString("name").trim()).ifBlank { query }
+    val images = match.optJSONArray("image")
+    val imageUrl = images
+        ?.optJSONObject(images.length() - 1)
+        ?.optString("url")
+        ?.takeIf { it.startsWith("http") }
+        ?: match.optString("image").takeIf { it.startsWith("http") }
+    return KUniverseSong(
+        title = name,
+        artist = "Artist",
+        sourceId = match.optString("id").takeIf { it.isNotBlank() },
+        imageUrl = imageUrl,
+        resultType = "artist"
+    )
+}
+
+@Composable
+private fun MusicPosterSection(
+    section: MusicHomeSection,
+    menuSongKey: String?,
+    songKey: (KUniverseSong) -> String,
+    onMenuChange: (String?) -> Unit,
+    onPlay: (KUniverseSong, List<KUniverseSong>) -> Unit,
+    onShowMore: (MusicHomeSection) -> Unit
+) {
+    Column {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 26.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                section.title,
+                color = Color.White,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(
+                onClick = { onShowMore(section) },
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+            ) {
+                Text("Show more", color = Color(0xFFCFD2DB), fontSize = 14.sp)
+            }
+        }
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            items(section.songs, key = { "poster-${section.title}-${songKey(it)}" }) { song ->
+                val key = songKey(song)
+                Column(modifier = Modifier.width(158.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(190.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF191919))
+                            .clickable { onPlay(song, section.songs) }
+                    ) {
+                        song.imageUrl?.let { image ->
+                            AsyncImage(
+                                model = image,
+                                contentDescription = song.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } ?: AppLogo(modifier = Modifier.fillMaxSize().padding(36.dp))
+                        Box(
+                            modifier = Modifier.fillMaxSize().background(
+                                Brush.verticalGradient(0.56f to Color.Transparent, 1f to Color(0xCC000000))
+                            )
+                        )
+                        Text(
+                            "▶",
+                            color = Color.White,
+                            fontSize = 30.sp,
+                            modifier = Modifier.align(Alignment.Center)
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(
+                            modifier = Modifier.weight(1f).clickable { onPlay(song, section.songs) }.padding(top = 5.dp)
+                        ) {
+                            Text(
+                                song.artist.uppercase(),
+                                color = Color(0xFFB0B4C0),
+                                fontSize = 10.sp,
+                                letterSpacing = 1.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                song.title,
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Box {
+                            TextButton(
+                                onClick = { onMenuChange(if (menuSongKey == key) null else key) },
+                                contentPadding = PaddingValues(0.dp),
+                                modifier = Modifier.width(26.dp)
+                            ) { Text("⋮", color = Color.White, fontSize = 20.sp) }
+                            DropdownMenu(
+                                expanded = menuSongKey == key,
+                                onDismissRequest = { onMenuChange(null) }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Play") },
+                                    onClick = {
+                                        onMenuChange(null)
+                                        onPlay(song, section.songs)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MusicArtistsContent(
+    artists: List<KUniverseSong>,
+    onArtistClick: (KUniverseSong) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (artists.isEmpty()) {
+        Box(modifier = modifier, contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = Color(0xFF50E879))
+        }
+        return
+    }
+    Column(
+        modifier = modifier.background(Color(0xFF080808)).verticalScroll(rememberScrollState()).padding(bottom = 28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            "A R T I S T S",
+            color = Color.White,
+            fontSize = 30.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 8.sp,
+            modifier = Modifier.padding(top = 54.dp, bottom = 42.dp)
+        )
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+            val featureSize = maxWidth * 0.51f
+            val smallSize = (maxWidth - featureSize - 12.dp) / 2
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ArtistCircle(artists[0], featureSize, onArtistClick)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    artists.drop(1).take(4).chunked(2).forEach { pair ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            pair.forEach { ArtistCircle(it, smallSize, onArtistClick) }
+                            if (pair.size == 1) Spacer(modifier = Modifier.size(smallSize))
+                        }
+                    }
+                }
+            }
+        }
+        artists.drop(5).forEach { artist ->
+            ArtistCircle(artist, 150.dp, onArtistClick)
+        }
+    }
+}
+
+@Composable
+private fun ArtistCircle(
+    artist: KUniverseSong,
+    size: Dp,
+    onClick: (KUniverseSong) -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(RoundedCornerShape(50))
+            .background(Color(0xFF202027))
+            .clickable { onClick(artist) }
+    ) {
+        artist.imageUrl?.let { image ->
+            AsyncImage(
+                model = image,
+                contentDescription = artist.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } ?: AppLogo(modifier = Modifier.fillMaxSize().padding(size * 0.22f))
+    }
+}
+
+@Composable
+private fun MusicHomeContent(
+    speedSongs: List<KUniverseSong>,
+    suggestedSongs: List<KUniverseSong>,
+    sections: List<MusicHomeSection>,
+    artists: List<KUniverseSong>,
+    loading: Boolean,
+    menuSongKey: String?,
+    songKey: (KUniverseSong) -> String,
+    isLiked: (KUniverseSong) -> Boolean,
+    onMenuChange: (String?) -> Unit,
+    onPlay: (KUniverseSong, List<KUniverseSong>) -> Unit,
+    onToggleLike: (KUniverseSong) -> Unit,
+    onShowMore: (MusicHomeSection) -> Unit,
+    onArtistClick: (KUniverseSong) -> Unit,
+    onShowAllArtists: () -> Unit,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (loading && speedSongs.isEmpty() && suggestedSongs.isEmpty() && sections.all { it.songs.isEmpty() }) {
+        Box(modifier = modifier, contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = Color(0xFF50E879))
+        }
+        return
+    }
+    if (speedSongs.isEmpty() && suggestedSongs.isEmpty() && sections.all { it.songs.isEmpty() }) {
+        Column(
+            modifier = modifier.padding(24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text("Songs could not be loaded. Check your internet connection.", color = Color(0xFFB4D6B8))
+            Spacer(modifier = Modifier.height(12.dp))
+            Button(onClick = onRetry) { Text("Retry") }
+        }
+        return
+    }
+    val tileSize = 124.dp
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(bottom = 16.dp)
+    ) {
+        if (speedSongs.isNotEmpty()) {
+            item(key = "speed-title") {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Speed List", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text("Swipe →", color = Color(0xFFB0B4C0), fontSize = 14.sp)
+                }
+            }
+            item(key = "speed-grid") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(speedSongs.chunked(3)) { column ->
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            column.forEach { song ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(tileSize)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color(0xFF1A1A1A))
+                                        .clickable { onPlay(song, speedSongs) }
+                                ) {
+                                    if (song.imageUrl != null) {
+                                        AsyncImage(
+                                            model = song.imageUrl,
+                                            contentDescription = song.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        AppLogo(modifier = Modifier.fillMaxSize().padding(24.dp))
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    0.45f to Color.Transparent,
+                                                    1f to Color(0xD0000000)
+                                                )
+                                            )
+                                    )
+                                    Column(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomStart)
+                                            .padding(horizontal = 8.dp, vertical = 8.dp)
+                                    ) {
+                                        Text(
+                                            song.artist.uppercase(),
+                                            color = Color(0xFFD6D6D6),
+                                            fontSize = 9.sp,
+                                            letterSpacing = 1.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            song.title,
+                                            color = Color.White,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (suggestedSongs.isNotEmpty()) {
+            item(key = "suggested-title") {
+                Text(
+                    "Suggested for You",
+                    color = Color.White,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 26.dp, bottom = 10.dp)
+                )
+            }
+            items(suggestedSongs.chunked(2)) { pair ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    pair.forEach { song ->
+                        val key = songKey(song)
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (menuSongKey == key) Color(0xFF3A4152) else Color.Transparent)
+                                .clickable { onPlay(song, suggestedSongs) }
+                                .padding(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (song.imageUrl != null) {
+                                AsyncImage(
+                                    model = song.imageUrl,
+                                    contentDescription = song.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(52.dp).clip(RoundedCornerShape(4.dp))
+                                )
+                            } else {
+                                AppLogo(modifier = Modifier.size(52.dp))
+                            }
+                            Column(modifier = Modifier.weight(1f).padding(start = 10.dp)) {
+                                Text(
+                                    song.artist.uppercase(),
+                                    color = Color(0xFFB0B4C0),
+                                    fontSize = 10.sp,
+                                    letterSpacing = 1.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    song.title,
+                                    color = Color.White,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Box {
+                                TextButton(
+                                    onClick = { onMenuChange(if (menuSongKey == key) null else key) },
+                                    contentPadding = PaddingValues(0.dp),
+                                    modifier = Modifier.width(28.dp)
+                                ) {
+                                    Text("⋮", color = Color.White, fontSize = 20.sp)
+                                }
+                                DropdownMenu(
+                                    expanded = menuSongKey == key,
+                                    onDismissRequest = { onMenuChange(null) }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Play") },
+                                        onClick = {
+                                            onMenuChange(null)
+                                            onPlay(song, suggestedSongs)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(if (isLiked(song)) "Remove from Liked Songs" else "Add to Liked Songs") },
+                                        onClick = {
+                                            onToggleLike(song)
+                                            onMenuChange(null)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+        sections.forEach { section ->
+            if (section.songs.isNotEmpty()) {
+                item(key = "home-section-${section.title}") {
+                    MusicPosterSection(
+                        section = section,
+                        menuSongKey = menuSongKey,
+                        songKey = songKey,
+                        onMenuChange = onMenuChange,
+                        onPlay = onPlay,
+                        onShowMore = onShowMore
+                    )
+                }
+            }
+        }
+        if (artists.isNotEmpty()) {
+            item(key = "home-artists-title") {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 26.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Artists", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    TextButton(onClick = onShowAllArtists) { Text("See all", color = Color(0xFFCFD2DB)) }
+                }
+            }
+            item(key = "home-artists-list") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    items(artists, key = { "artist-${songKey(it)}" }) { artist ->
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.clickable { onArtistClick(artist) }
+                        ) {
+                            ArtistCircle(artist, 88.dp, onArtistClick)
+                            Text(
+                                artist.title,
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.width(96.dp).padding(top = 6.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 private fun loadMusicCollectionSongs(collection: KUniverseSong): List<KUniverseSong> {
@@ -805,6 +1323,7 @@ private fun formatMusicTime(milliseconds: Long): String {
 }
 
 private const val MALAYALAM_RADIO_URL = "https://radiosindia.com/malayalamradio.html"
+private const val TAMIL_RADIO_URL = "https://radiosindia.com/tamilfm.html"
 private const val MUSIC_SITE_URL = "https://listenfree.in/"
 
 private val MALAYALAM_RADIO_STREAM_EXTENSIONS = listOf(
@@ -842,6 +1361,10 @@ private fun isMalayalamRadioStationPageUrl(rawUrl: String): Boolean {
     return malayalamRadioNonStationMarkers.none { marker -> pageName.contains(marker) }
 }
 
+private fun isTamilRadioStationPageUrl(rawUrl: String): Boolean =
+    isMalayalamRadioPageUrl(rawUrl) &&
+        tamilRadioStations.any { station -> station.pageUrl?.equals(rawUrl, ignoreCase = true) == true }
+
 private fun isMalayalamRadioStreamUrl(rawUrl: String): Boolean {
     val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return false
     if (!uri.scheme.equals("http", ignoreCase = true) &&
@@ -871,39 +1394,19 @@ data class IptvChannel(
     val referrer: String? = null
 )
 
-private data class OttMovieSource(
-    val name: String,
-    val url: String
-)
-
-private val ottMovieSources = listOf(
-    OttMovieSource("Server One", "https://watch-v2.autoembed.app/home"),
-    OttMovieSource("Server 2", "https://netmirror.center/"),
-    OttMovieSource("Server 3", "https://cineby.my/movies")
-)
-
 private data class MalayalamRadioStation(
     val name: String,
     val frequency: String,
     val imageUrl: String,
     val streamUrls: List<String>,
-    val pageUrl: String? = null
+    val pageUrl: String? = null,
+    val allowStreamDiscovery: Boolean = true
 )
 
 private fun malayalamRadioFavoriteKey(station: MalayalamRadioStation): String =
     station.pageUrl ?: "${station.name}|${station.frequency}"
 
 private val malayalamRadioStations = listOf(
-    MalayalamRadioStation(
-        name = "Mirchi Kochi",
-        frequency = "98.3 FM",
-        imageUrl = "https://radiosindia.com/images/radiomirchi.jpg",
-        streamUrls = listOf(
-            "https://stream.aiir.com/dbv0rxpwp6ytv",
-            "https://sp14.instainternet.com/8050/stream"
-        ),
-        pageUrl = "https://radiosindia.com/radiomirchimalayalam.html"
-    ),
     MalayalamRadioStation(
         name = "Club FM",
         frequency = "94.3 FM",
@@ -918,10 +1421,7 @@ private val malayalamRadioStations = listOf(
         name = "Radio Mango",
         frequency = "91.9 FM",
         imageUrl = "https://radiosindia.com/images/radiomango.jpg",
-        streamUrls = listOf(
-            "https://stream.radiomango.fm/live",
-            "https://radiomangoalive1-a.akamaihd.net/9268677ef77949a9b21d33239a55eadd/ap-southeast-1/6034685947001/playlist.m3u8"
-        ),
+        streamUrls = listOf("https://stream.radiomango.fm/live"),
         pageUrl = "https://radiosindia.com/radiomango.html"
     ),
     MalayalamRadioStation(
@@ -935,8 +1435,80 @@ private val malayalamRadioStations = listOf(
         name = "Radio Suno",
         frequency = "91.7 FM",
         imageUrl = "https://radiosindia.com/images/radiosuno.jpg",
-        streamUrls = listOf("https://playerservices.streamtheworld.com/api/livestream-redirect/SUNO917_SC"),
-        pageUrl = "https://radiosindia.com/radiosunomalayalam.html"
+        streamUrls = emptyList(),
+        pageUrl = "https://radiosindia.com/radiosunomalayalam.html",
+        allowStreamDiscovery = false
+    )
+)
+
+private val tamilRadioStations = listOf(
+    MalayalamRadioStation(
+        name = "Mirchi FM (Tamil)",
+        frequency = "Online radio",
+        imageUrl = "https://radiosindia.com/images/radiomirchi.jpg",
+        streamUrls = listOf("https://listen.openstream.co/4543/audio"),
+        pageUrl = "https://radiosindia.com/radiomirchitamil.html"
+    ),
+    MalayalamRadioStation(
+        name = "FM Rainbow",
+        frequency = "Online radio",
+        imageUrl = "https://radiosindia.com/images/fmrainbowchennai.jpg",
+        streamUrls = listOf("https://radio.wavespb.com/live/b20ff2fc0bb34b3d/b20ff2fc0bb34b3d.m3u8"),
+        pageUrl = "https://radiosindia.com/fmrainbowtamil.html"
+    ),
+    MalayalamRadioStation(
+        name = "Kodai FM",
+        frequency = "Online radio",
+        imageUrl = "https://radiosindia.com/images/kodaifm.jpg",
+        streamUrls = listOf(
+            "https://air.pc.cdn.bitgravity.com/air/live/pbaudio051/playlist.m3u8",
+            "https://radio.wavespb.com/live/eef8fc0421c2cc48/eef8fc0421c2cc48.m3u8"
+        ),
+        pageUrl = "https://radiosindia.com/kodaifm.html"
+    ),
+    MalayalamRadioStation(
+        name = "Minnal FM",
+        frequency = "Online radio",
+        imageUrl = "https://radiosindia.com/images/minnalfm.jpg",
+        streamUrls = listOf("https://playerservices.streamtheworld.com/api/livestream-redirect/MINNAL_FMAAC.aac"),
+        pageUrl = "https://radiosindia.com/minnalfm.html"
+    ),
+    MalayalamRadioStation(
+        name = "Hello FM",
+        frequency = "Online radio",
+        imageUrl = "https://radiosindia.com/images/hellofm.jpg",
+        streamUrls = listOf("https://listen.openstream.co/4428/audio"),
+        pageUrl = "https://radiosindia.com/hellofm.html"
+    ),
+    MalayalamRadioStation(
+        name = "Tamil Sun FM",
+        frequency = "Online radio",
+        imageUrl = "https://radiosindia.com/images/tamilsunfm.jpg",
+        streamUrls = emptyList(),
+        pageUrl = "https://radiosindia.com/tamilsunfm.html",
+        allowStreamDiscovery = false
+    ),
+    MalayalamRadioStation(
+        name = "Tamil FM 89.4",
+        frequency = "Online radio",
+        imageUrl = "https://radiosindia.com/images/tamilfm.jpg",
+        streamUrls = listOf("https://centova.aarenworld.com/proxy/894tamilfm/stream"),
+        pageUrl = "https://radiosindia.com/tamilfm.html"
+    ),
+    MalayalamRadioStation(
+        name = "Shakthi FM",
+        frequency = "Online radio",
+        imageUrl = "https://radiosindia.com/images/shakthifm.jpg",
+        streamUrls = listOf("https://mbc.thestreamtech.com:8086/index.html"),
+        pageUrl = "https://radiosindia.com/shakthifm.html"
+    ),
+    MalayalamRadioStation(
+        name = "Radio Gilli",
+        frequency = "Online radio",
+        imageUrl = "https://radiosindia.com/images/radiogilli1.jpg",
+        streamUrls = emptyList(),
+        pageUrl = "https://radiosindia.com/radiogilli.html",
+        allowStreamDiscovery = false
     )
 )
 
@@ -1013,6 +1585,15 @@ private fun isDirectMalayalamRadioStreamUrl(rawUrl: String): Boolean {
         ".gif", ".webp", ".svg", ".woff", ".woff2", ".ttf", ".ico"
     )
     return webAssetExtensions.none { path.endsWith(it) }
+}
+
+private fun isKnownInvalidRadioStreamUrl(pageUrl: String, streamUrl: String): Boolean {
+    val page = Uri.parse(pageUrl).lastPathSegment?.lowercase().orEmpty()
+    val stream = streamUrl.lowercase()
+    return stream.contains("radio.tamilfmradios.com") ||
+        stream.contains("eu10.fastcast4u.com/clubfmuae") ||
+        (page == "radiosunomalayalam.html" && stream.contains("suno917_sc")) ||
+        (page == "radiomango.html" && stream.contains("radiomangoalive1-a.akamaihd.net"))
 }
 
 private fun directoryMalayalamRadioStation(
@@ -1197,42 +1778,44 @@ private suspend fun loadMalayalamRadioStationStreams(
         val html = connection.inputStream.bufferedReader().use { it.readText() }
         val candidates = mutableListOf<String>()
 
-        // RadiosIndia uses Playerjs and stores several fallback streams in one
-        // value separated by "or". Keep each URL separate so ExoPlayer can try
-        // the next stream when the first provider is offline.
-        val directValuePattern = Regex(
-            """(?:file|contentUrl|urlTemplate|streamUrl|source|src)\s*["']?\s*[:=]\s*["']((?:\\.|[^"'])+)["']""",
+        // Prefer the station's explicit structured-data stream. Some directory
+        // pages include unrelated fallback players in their JavaScript config.
+        val contentUrlPattern = Regex(
+            """["']contentUrl["']\s*:\s*["']((?:\\.|[^"'])+)["']""",
             RegexOption.IGNORE_CASE
         )
-        directValuePattern.findAll(html).forEach { match ->
-            candidates += splitMalayalamRadioStreamCandidates(match.groupValues[1])
-        }
-
-        val mediaSourcePattern = Regex(
-            """<(?:audio|source)\b[^>]*(?:src|data-src)\s*=\s*["']([^"']+)["']""",
-            RegexOption.IGNORE_CASE
-        )
-        mediaSourcePattern.findAll(html).forEach { match ->
-            candidates += splitMalayalamRadioStreamCandidates(
-                resolveMalayalamRadioUrl(match.groupValues[1])
-            )
-        }
-
-        // Also support pages that expose a stream as a plain absolute URL.
-        val absoluteUrlPattern = Regex("""https?:\\?/\\?/[^\s"'<>]+""", RegexOption.IGNORE_CASE)
-        candidates += absoluteUrlPattern
-            .findAll(html)
-            .map {
-                it.value
-                    .replace("\\/", "/")
-                    .trimEnd('.', ',', ';', ')', ']', '}')
-            }
-            .filter(::isMalayalamRadioStreamUrl)
+        val structuredStreams = contentUrlPattern.findAll(html)
+            .flatMap { splitMalayalamRadioStreamCandidates(it.groupValues[1]).asSequence() }
             .toList()
+
+        if (structuredStreams.isNotEmpty()) {
+            candidates += structuredStreams
+        } else {
+            // Use the station's Playerjs file value only; arbitrary absolute URLs
+            // in the page may belong to an ad or another station's player.
+            val playerFilePattern = Regex(
+                """new\s+Playerjs\s*\(\s*\{[\s\S]{0,2000}?file\s*:\s*["']((?:\\.|[^"'])+)["']""",
+                RegexOption.IGNORE_CASE
+            )
+            playerFilePattern.findAll(html).forEach { match ->
+                candidates += splitMalayalamRadioStreamCandidates(match.groupValues[1])
+            }
+
+            val mediaSourcePattern = Regex(
+                """<(?:audio|source)\b[^>]*(?:src|data-src)\s*=\s*["']([^"']+)["']""",
+                RegexOption.IGNORE_CASE
+            )
+            mediaSourcePattern.findAll(html).forEach { match ->
+                candidates += splitMalayalamRadioStreamCandidates(
+                    resolveMalayalamRadioUrl(match.groupValues[1])
+                )
+            }
+        }
 
         candidates
             .asSequence()
             .filter(::isDirectMalayalamRadioStreamUrl)
+            .filterNot { isKnownInvalidRadioStreamUrl(pageUrl, it) }
             .distinct()
             .take(5)
             .toList()
@@ -1355,7 +1938,7 @@ private fun buildMalayalamRadioMediaItem(
 ): MediaItem = buildIptvMediaItem(
     IptvChannel(
         name = station.name,
-        category = "Malayalam Radio",
+        category = if (station.pageUrl?.let(::isTamilRadioStationPageUrl) == true) "Tamil Radio" else "Malayalam Radio",
         streamUrl = station.streamUrls[streamIndex]
     )
 )
@@ -1368,16 +1951,22 @@ data class VideoItem(
     val fileId: Int,
     val size: Long,
     val localPath: String? = null,
-    val torrent: Torrent? = null
+    val torrent: Torrent? = null,
+    val videoQuality: String = "",
+    val audioQualities: List<String> = emptyList()
 )
 
 // Keep player startup and rebuffer thresholds explicit.
 private const val VIDEO_MIN_BUFFER_MS = 20_000
 private const val VIDEO_MAX_BUFFER_MS = 40_000
-private const val VIDEO_START_BUFFER_MS = 500
-private const val VIDEO_REBUFFER_BUFFER_MS = 1_000
+private const val VIDEO_START_BUFFER_MS = 1_000
+private const val VIDEO_REBUFFER_BUFFER_MS = 2_500
+private const val TORRENT_MIN_BUFFER_MS = 30_000
+private const val TORRENT_MAX_BUFFER_MS = 60_000
+private const val TORRENT_START_BUFFER_MS = 1_500
+private const val TORRENT_REBUFFER_BUFFER_MS = 3_000
 private const val FALLBACK_START_COUNTDOWN_SECONDS = 3L
-private const val TORRENT_PREPARE_BYTES = 512L * 1024L
+private const val TORRENT_PREPARE_BYTES = 1024L * 1024L
 
 // Use a small first range for quick startup, then larger ranges for throughput.
 private const val TELEGRAM_STREAM_INITIAL_CHUNK_BYTES = 256L * 1024L
@@ -2302,6 +2891,8 @@ class MainActivity : ComponentActivity() {
 
     private var stage by mutableStateOf("starting")
     private var message by mutableStateOf("")
+    private var authRequestInFlight by mutableStateOf(false)
+    private var authRequestStage: String? = null
     private var myUserId by mutableStateOf<Long?>(null)
     private var savedMessagesChatId by mutableStateOf<Long?>(null)
 
@@ -2327,12 +2918,14 @@ class MainActivity : ComponentActivity() {
     private var musicBrowserOpen by mutableStateOf(false)
     private var selectedBrowserUrl by mutableStateOf<String?>(null)
     private var radioOnlyMode by mutableStateOf(false)
+    private var radioCategory by mutableStateOf("Malayalam")
     private var malayalamRadioOpen by mutableStateOf(false)
     private var iptvOpen by mutableStateOf(false)
     private var settingsOpen by mutableStateOf(false)
     private var homeOpen by mutableStateOf(false)
     private var menuOpen by mutableStateOf(true)
     private var mediaHubOpen by mutableStateOf(false)
+    private var stremioCatalogOpen by mutableStateOf(false)
     private var torrentHubOpen by mutableStateOf(false)
     private var telegramLoginOpen by mutableStateOf(false)
     private var iptvPlaylistUrl by mutableStateOf(DEFAULT_IPTV_PLAYLIST_URL)
@@ -2343,6 +2936,8 @@ class MainActivity : ComponentActivity() {
     private var torrentSourceUrl by mutableStateOf<String?>(null)
     private var torrentSourceTitle by mutableStateOf("")
     private var torrentSourceSize by mutableStateOf("Torrent source")
+    private var torrentSourceVideoQuality by mutableStateOf("")
+    private var torrentSourceAudioQualities by mutableStateOf<List<String>>(emptyList())
     private var torrentPreparing by mutableStateOf(false)
     private var torrentDownloadMode by mutableStateOf(false)
     private var torrentProgress by mutableStateOf(0)
@@ -2353,6 +2948,9 @@ class MainActivity : ComponentActivity() {
         savedInstanceState: Bundle?
     ) {
         super.onCreate(savedInstanceState)
+
+        installCrashReporter()
+        lastCrashReport = readAndClearCrashReport()
 
         startTelegram()
         initTorrentStream()
@@ -2383,9 +2981,79 @@ class MainActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.background
                 ) {
                     Screen()
+                    lastCrashReport?.let { report -> CrashReportDialog(report) }
                 }
             }
         }
+    }
+
+    private var lastCrashReport by mutableStateOf<String?>(null)
+
+    private fun crashReportFile() = java.io.File(filesDir, "last_crash.txt")
+
+    private fun installCrashReporter() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            try {
+                val writer = java.io.StringWriter()
+                error.printStackTrace(java.io.PrintWriter(writer))
+                val header = "K Universe " + BuildConfig.VERSION_NAME +
+                    " (" + BuildConfig.VERSION_CODE + ")\n" +
+                    "Android " + Build.VERSION.RELEASE + " / SDK " + Build.VERSION.SDK_INT +
+                    " / " + Build.MANUFACTURER + " " + Build.MODEL + "\n" +
+                    "Thread: " + thread.name + "\n\n"
+                crashReportFile().writeText((header + writer.toString()).take(20_000))
+            } catch (_: Throwable) {
+            }
+            previous?.uncaughtException(thread, error)
+        }
+    }
+
+    private fun readAndClearCrashReport(): String? = try {
+        val file = crashReportFile()
+        if (file.exists()) file.readText().also { file.delete() }.ifBlank { null } else null
+    } catch (_: Throwable) {
+        null
+    }
+
+    private fun recordWebViewRendererGone(screen: String, url: String?, detail: RenderProcessGoneDetail) {
+        val host = runCatching { Uri.parse(url.orEmpty()).host }.getOrNull().orEmpty()
+        val report = "K Universe " + BuildConfig.VERSION_NAME + "\n" +
+            "Android " + Build.VERSION.RELEASE + " / " + Build.MANUFACTURER + " " + Build.MODEL + "\n" +
+            screen + " web page renderer stopped (crashed=" + detail.didCrash() +
+            ", priority=" + detail.rendererPriorityAtExit() + ", site=" + host + ")"
+        android.util.Log.e("KTelePlayer", report)
+        lastCrashReport = report
+    }
+
+    @Composable
+    private fun CrashReportDialog(report: String) {
+        val context = LocalContext.current
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { lastCrashReport = null },
+            title = { Text("App closed unexpectedly last time") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text("Copy this report and send it so the problem can be fixed.")
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(report, fontSize = 11.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                    clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("K Universe crash report", report))
+                    Toast.makeText(context, "Crash report copied", Toast.LENGTH_SHORT).show()
+                }) { Text("Copy report") }
+            },
+            dismissButton = {
+                TextButton(onClick = { lastCrashReport = null }) { Text("Close") }
+            }
+        )
     }
 
 
@@ -2457,7 +3125,9 @@ class MainActivity : ComponentActivity() {
                                     fileId = -1,
                                     size = bytes,
                                     localPath = videoFile.absolutePath,
-                                    torrent = readyTorrent
+                                    torrent = readyTorrent,
+                                    videoQuality = torrentSourceVideoQuality,
+                                    audioQualities = torrentSourceAudioQualities
                                 )
                                 torrentSourceUrl = null
                             } else {
@@ -2489,7 +3159,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startTelegram() {
-        if (BuildConfig.TG_API_ID == 0) {
+        if (BuildConfig.TG_API_ID <= 0 || BuildConfig.TG_API_HASH.isBlank()) {
             stage = "error"
             message = "API keys missing in this build"
             return
@@ -2530,19 +3200,19 @@ class MainActivity : ComponentActivity() {
             }
 
             is TdApi.AuthorizationStateWaitPhoneNumber -> {
-                stage = "phone"
+                setAuthenticationStage("phone")
             }
 
             is TdApi.AuthorizationStateWaitCode -> {
-                stage = "code"
+                setAuthenticationStage("code")
             }
 
             is TdApi.AuthorizationStateWaitPassword -> {
-                stage = "password"
+                setAuthenticationStage("password")
             }
 
             is TdApi.AuthorizationStateReady -> {
-                stage = "ready"
+                setAuthenticationStage("ready")
                 client?.send(
                     TdApi.GetMe(),
                     Client.ResultHandler { result ->
@@ -2557,6 +3227,15 @@ class MainActivity : ComponentActivity() {
             else -> {
             }
         }
+    }
+
+
+    private fun setAuthenticationStage(nextStage: String) {
+        if (stage == nextStage) return
+        stage = nextStage
+        authRequestInFlight = false
+        authRequestStage = null
+        message = ""
     }
 
 
@@ -2764,7 +3443,10 @@ class MainActivity : ComponentActivity() {
                 title,
                 "$minutes min  |  $mb MB",
                 file.id,
-                bytes
+                bytes,
+                localPath = file.local.path.takeIf {
+                    file.local.isDownloadingCompleted && it.isNotBlank() && File(it).isFile
+                }
             )
         }
 
@@ -2810,7 +3492,10 @@ class MainActivity : ComponentActivity() {
                 title,
                 "file  |  $mb MB",
                 file.id,
-                bytes
+                bytes,
+                localPath = file.local.path.takeIf {
+                    file.local.isDownloadingCompleted && it.isNotBlank() && File(it).isFile
+                }
             )
         }
 
@@ -2892,10 +3577,18 @@ class MainActivity : ComponentActivity() {
     }
 
 
-    private fun showTorrentSource(rawUrl: String, assumeTorrent: Boolean = false) {
+    private fun showTorrentSource(
+        rawUrl: String,
+        assumeTorrent: Boolean = false,
+        titleOverride: String? = null,
+        videoQuality: String = "",
+        audioQualities: List<String> = emptyList()
+    ) {
         val value = if (assumeTorrent) rawUrl.trim() else normalizeTorrentSource(rawUrl) ?: return
         torrentSourceUrl = value
-        torrentSourceTitle = torrentTitle(value)
+        torrentSourceTitle = titleOverride?.takeIf { it.isNotBlank() } ?: torrentTitle(value)
+        torrentSourceVideoQuality = videoQuality
+        torrentSourceAudioQualities = audioQualities
         torrentSourceSize = if (value.startsWith("magnet:", ignoreCase = true)) {
             val bytes = magnetQueryParameter(value, "xl")?.toLongOrNull()
             if (bytes != null) {
@@ -2942,31 +3635,61 @@ class MainActivity : ComponentActivity() {
     private fun submit(
         text: String
     ) {
-        when (stage) {
-            "phone" -> {
-                send(
-                    TdApi.SetAuthenticationPhoneNumber(
-                        text.trim(),
-                        null
-                    )
-                )
+        if (authRequestInFlight) return
+        val requestStage = stage
+        val value = if (requestStage == "password") text else text.trim()
+        if (value.isBlank()) {
+            message = when (requestStage) {
+                "phone" -> "Enter your phone number with country code."
+                "code" -> "Enter the login code from Telegram."
+                else -> "Enter your two-step verification password."
             }
+            return
+        }
 
-            "code" -> {
-                send(
-                    TdApi.CheckAuthenticationCode(
-                        text.trim()
-                    )
-                )
-            }
+        val request: TdApi.Function<*> = when (requestStage) {
+            "phone" -> TdApi.SetAuthenticationPhoneNumber(value, null)
+            "code" -> TdApi.CheckAuthenticationCode(value)
+            "password" -> TdApi.CheckAuthenticationPassword(value)
+            else -> return
+        }
+        val activeClient = client
+        if (activeClient == null) {
+            message = "Telegram is still starting. Please try again."
+            return
+        }
 
-            "password" -> {
-                send(
-                    TdApi.CheckAuthenticationPassword(
-                        text
-                    )
-                )
-            }
+        authRequestInFlight = true
+        authRequestStage = requestStage
+        message = ""
+        try {
+            activeClient.send(request, Client.ResultHandler { result ->
+                if (result is TdApi.Error) {
+                    runOnUiThread {
+                        if (authRequestStage == requestStage) {
+                            authRequestInFlight = false
+                            authRequestStage = null
+                            message = if (result.message.contains("another authorization query", true)) {
+                                "A Telegram login request is already running. Wait a moment, then try again."
+                            } else {
+                                result.message.ifBlank { "Telegram login failed. Please try again." }
+                            }
+                        }
+                    }
+                } else if (result !is TdApi.Ok) {
+                    runOnUiThread {
+                        if (authRequestStage == requestStage) {
+                            authRequestInFlight = false
+                            authRequestStage = null
+                            message = "Telegram login did not complete. Please try again."
+                        }
+                    }
+                }
+            })
+        } catch (error: Throwable) {
+            authRequestInFlight = false
+            authRequestStage = null
+            message = error.message ?: "Could not send Telegram login request."
         }
     }
 
@@ -2977,9 +3700,32 @@ class MainActivity : ComponentActivity() {
 
         when {
             currentVideo != null -> PlayerScreen(currentVideo)
+            musicBrowserOpen -> MusicBrowserScreen()
             homeOpen -> HomeScreen()
             menuOpen -> MainMenuScreen()
             mediaHubOpen -> MediaHubScreen()
+            stremioCatalogOpen -> {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    StremioCatalogScreen(
+                        onBack = {
+                            stremioCatalogOpen = false
+                            mediaHubOpen = true
+                        },
+                        onPlay = { source ->
+                            showTorrentSource(
+                                rawUrl = source.magnet,
+                                assumeTorrent = true,
+                                titleOverride = source.title,
+                                videoQuality = source.videoQuality,
+                                audioQualities = source.audioQualities
+                            )
+                            startTorrent(download = false)
+                        },
+                        onOpenMagnet = { source -> openMagnetWithExternalPlayer(source) }
+                    )
+                    if (torrentSourceUrl != null) TorrentSourceDialog()
+                }
+            }
             torrentHubOpen -> {
                 Box(modifier = Modifier.fillMaxSize()) {
                     KtorrScreen()
@@ -2988,7 +3734,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            musicBrowserOpen -> MusicBrowserScreen()
             malayalamRadioOpen -> MalayalamRadioScreen()
             telegramLoginOpen -> TelegramLoginScreen()
             browserOpen -> {
@@ -3037,6 +3782,9 @@ class MainActivity : ComponentActivity() {
         var error by remember {
             mutableStateOf("")
         }
+        var qualityOverlayVisible by remember(item.fileId) { mutableStateOf(true) }
+        var activeVideoQuality by remember(item.fileId) { mutableStateOf(item.videoQuality) }
+        var activeAudioQuality by remember(item.fileId) { mutableStateOf(item.audioQualities.joinToString(" · ")) }
 
         var playbackState by remember(item.fileId) {
             mutableStateOf(Player.STATE_BUFFERING)
@@ -3141,10 +3889,10 @@ class MainActivity : ComponentActivity() {
 
             val loadControl = DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
-                    VIDEO_MIN_BUFFER_MS,
-                    VIDEO_MAX_BUFFER_MS,
-                    VIDEO_START_BUFFER_MS,
-                    VIDEO_REBUFFER_BUFFER_MS
+                    if (torrent != null) TORRENT_MIN_BUFFER_MS else VIDEO_MIN_BUFFER_MS,
+                    if (torrent != null) TORRENT_MAX_BUFFER_MS else VIDEO_MAX_BUFFER_MS,
+                    if (torrent != null) TORRENT_START_BUFFER_MS else VIDEO_START_BUFFER_MS,
+                    if (torrent != null) TORRENT_REBUFFER_BUFFER_MS else VIDEO_REBUFFER_BUFFER_MS
                 )
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build()
@@ -3153,6 +3901,7 @@ class MainActivity : ComponentActivity() {
                 .setExtensionRendererMode(
                     DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
                 )
+                .setEnableDecoderFallback(true)
 
             val exo = ExoPlayer.Builder(context, renderersFactory)
                 .setLoadControl(loadControl)
@@ -3266,6 +4015,32 @@ class MainActivity : ComponentActivity() {
 
                 playbackState = currentState
                 isVideoPlaying = player.isPlaying
+                player.videoFormat?.height?.takeIf { it > 0 }?.let { height ->
+                    activeVideoQuality = when {
+                        height >= 2160 -> "4K"
+                        height >= 1080 -> "1080p"
+                        height >= 720 -> "720p"
+                        else -> height.toString() + "p"
+                    }
+                }
+                player.audioFormat?.let { format ->
+                    val codecText = ((format.sampleMimeType ?: "") + " " + (format.codecs ?: "")).lowercase()
+                    val codec = when {
+                        codecText.contains("eac3-joc") || codecText.contains("atmos") -> "Dolby Atmos"
+                        codecText.contains("dts") -> "DTS"
+                        codecText.contains("ac-3") || codecText.contains("eac3") || codecText.contains("dolby") -> "Dolby"
+                        codecText.contains("mp4a") || codecText.contains("aac") -> "AAC"
+                        else -> ""
+                    }
+                    val channels = when {
+                        format.channelCount >= 8 -> "7.1"
+                        format.channelCount >= 6 -> "5.1"
+                        format.channelCount == 2 -> "2.0"
+                        else -> ""
+                    }
+                    val detected = listOf(codec, channels).filter { it.isNotBlank() }.distinct().joinToString(" · ")
+                    if (detected.isNotBlank()) activeAudioQuality = detected
+                }
                 if (isVideoPlaying) {
                     showSubtitleColorOptions = false
                 }
@@ -3307,11 +4082,11 @@ class MainActivity : ComponentActivity() {
         }
 
         DisposableEffect(player) {
-            mediaNotificationController.attach(player)
+            runCatching { mediaNotificationController.attach(player) }.onFailure { android.util.Log.e("KTelePlayer", "Media controls unavailable", it) }
             onDispose {
-                mediaNotificationController.detach(player)
+                runCatching { mediaNotificationController.detach(player) }
                 player.release()
-                if (item.localPath != null && !torrentDownloadMode) {
+                if (item.torrent != null && !torrentDownloadMode) {
                     stopTorrent()
                 }
             }
@@ -3340,6 +4115,9 @@ class MainActivity : ComponentActivity() {
                         )
                         keepScreenOn = true
                         useController = true
+                        setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
+                            qualityOverlayVisible = visibility == View.VISIBLE
+                        })
                         resizeMode =
                             AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                     }
@@ -3351,6 +4129,25 @@ class MainActivity : ComponentActivity() {
                 },
                 modifier = Modifier.fillMaxSize()
             )
+
+            if (qualityOverlayVisible && (activeVideoQuality.isNotBlank() || activeAudioQuality.isNotBlank())) {
+                Surface(
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = 18.dp, start = 16.dp, end = 16.dp),
+                    color = Color(0xD9090D15),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Column {
+                            Text("VIDEO", color = Color(0xFF75B7FF), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text(activeVideoQuality.ifBlank { "Detecting" }, color = Color.White, fontSize = 13.sp)
+                        }
+                        Column {
+                            Text("AUDIO", color = Color(0xFFFFB86B), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text(activeAudioQuality.ifBlank { "Detecting" }, color = Color.White, fontSize = 13.sp)
+                        }
+                    }
+                }
+            }
 
             Column(
                 modifier = Modifier
@@ -3649,12 +4446,16 @@ class MainActivity : ComponentActivity() {
         var selectedChannel by remember { mutableStateOf<IptvChannel?>(null) }
 
         LaunchedEffect(Unit) {
-            val savedUrl = favoritePreferences.getString("playlist_url", null)
-            if (!savedUrl.isNullOrBlank()) {
-                iptvPlaylistUrl = savedUrl
+            val activeUrl = favoritePreferences.getString("active_playlist_url", null)
+            val legacyUrl = favoritePreferences.getString("playlist_url", null)
+            val customUrl = favoritePreferences.getString("custom_playlist_url", null)
+            if (customUrl.isNullOrBlank() && !legacyUrl.isNullOrBlank() && legacyUrl != DEFAULT_IPTV_PLAYLIST_URL) {
+                favoritePreferences.edit().putString("custom_playlist_url", legacyUrl).apply()
             }
+            val sourceUrl = activeUrl ?: legacyUrl ?: customUrl ?: iptvPlaylistUrl
+            iptvPlaylistUrl = sourceUrl
             if (iptvChannels.isEmpty() && !iptvLoading) {
-                loadIptvPlaylist(savedUrl ?: iptvPlaylistUrl)
+                loadIptvPlaylist(sourceUrl)
             }
         }
 
@@ -3684,7 +4485,7 @@ class MainActivity : ComponentActivity() {
             return
         }
 
-        BackHandler { iptvOpen = false }
+        BackHandler { openMediaHub() }
 
         Column(
             modifier = Modifier
@@ -3765,7 +4566,7 @@ class MainActivity : ComponentActivity() {
                             if (searchQuery.trim().isNotEmpty()) {
                                 "Try another channel name or clear the search."
                             } else {
-                                "Load channels from Settings to see them here."
+                                "Open Settings to choose an M3U playlist."
                             },
                             color = Color(0xFFB9C2D0)
                         )
@@ -3869,22 +4670,28 @@ class MainActivity : ComponentActivity() {
 
         val normalizedSearchQuery = searchQuery.trim().lowercase()
         val visibleStations = stations.filter { station ->
+            val isMirchiKochi = station.name.equals("Mirchi Kochi", ignoreCase = true) ||
+                station.pageUrl?.contains("radiomirchimalayalam.html", ignoreCase = true) == true
             val searchableText = "${station.name} ${station.frequency}".lowercase()
             val matchesSearch = normalizedSearchQuery.isEmpty() ||
                 searchableText.contains(normalizedSearchQuery)
             val matchesFavorites = !favoritesOnly ||
                 favoriteKeys.contains(malayalamRadioFavoriteKey(station))
-            matchesSearch && matchesFavorites
+            !isMirchiKochi && matchesSearch && matchesFavorites
         }
 
-        LaunchedEffect(Unit) {
-            // Use the curated Malayalam catalog only. Scraping the directory at runtime
-            // can pair malformed HTML cards with the wrong station artwork.
-            stations = (malayalamRadioStations + malayalamRadioDirectoryFallback)
-                .filter { station ->
+        LaunchedEffect(radioCategory) {
+            directoryLoading = true
+            val catalog = if (radioCategory == "Tamil") {
+                tamilRadioStations.filter { station ->
+                    station.pageUrl?.let(::isTamilRadioStationPageUrl) ?: false
+                }
+            } else {
+                (malayalamRadioStations + malayalamRadioDirectoryFallback).filter { station ->
                     station.pageUrl?.let(::isMalayalamRadioStationPageUrl) ?: false
                 }
-                .distinctBy { it.pageUrl ?: it.name }
+            }
+            stations = catalog.distinctBy { it.pageUrl ?: it.name }
             directoryLoading = false
         }
 
@@ -3912,6 +4719,10 @@ class MainActivity : ComponentActivity() {
 
         fun startStation(station: MalayalamRadioStation) {
             if (station.streamUrls.isEmpty()) {
+                if (!station.allowStreamDiscovery) {
+                    radioError = "${station.name}: പരിശോധിച്ച direct play link ലഭ്യമല്ല; Open station വഴി page തുറക്കാം."
+                    return
+                }
                 if (loadingStationName == station.name) return
                 val pageUrl = station.pageUrl ?: return
                 loadingStationName = station.name
@@ -3951,8 +4762,21 @@ class MainActivity : ComponentActivity() {
             playStation(station)
         }
 
+        fun selectRadioCategory(category: String) {
+            if (radioCategory == category) return
+            player.stop()
+            selectedStation = null
+            streamIndex = 0
+            isPlaying = false
+            radioError = ""
+            loadingStationName = null
+            searchQuery = ""
+            favoritesOnly = false
+            radioCategory = category
+        }
+
         DisposableEffect(player) {
-            mediaNotificationController.attach(player)
+            runCatching { mediaNotificationController.attach(player) }.onFailure { android.util.Log.e("KTelePlayer", "Media controls unavailable", it) }
             val listener = object : Player.Listener {
                 override fun onIsPlayingChanged(playing: Boolean) {
                     isPlaying = playing
@@ -3975,7 +4799,7 @@ class MainActivity : ComponentActivity() {
             player.addListener(listener)
             onDispose {
                 player.removeListener(listener)
-                mediaNotificationController.detach(player)
+                runCatching { mediaNotificationController.detach(player) }
                 player.release()
             }
         }
@@ -4010,13 +4834,16 @@ class MainActivity : ComponentActivity() {
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column {
-                        Text("Malayalam Radio", style = MaterialTheme.typography.headlineMedium)
-                        Text("Malayalam FM radio stations online", color = Color(0xFFB9C2D0))
+                        Text("$radioCategory Radio", style = MaterialTheme.typography.headlineMedium)
+                        Text("$radioCategory radio stations online", color = Color(0xFFB9C2D0))
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                         TextButton(
                             onClick = {
-                                openInAppBrowser(MALAYALAM_RADIO_URL, radioOnly = true)
+                                openInAppBrowser(
+                                    if (radioCategory == "Tamil") TAMIL_RADIO_URL else MALAYALAM_RADIO_URL,
+                                    radioOnly = true
+                                )
                             }
                         ) {
                             Text("More")
@@ -4038,6 +4865,17 @@ class MainActivity : ComponentActivity() {
                         color = Color(0xFFB9C2D0),
                         style = MaterialTheme.typography.bodySmall
                     )
+                }
+            }
+
+            item {
+                Button(
+                    onClick = {
+                        selectRadioCategory(if (radioCategory == "Tamil") "Malayalam" else "Tamil")
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (radioCategory == "Tamil") "Open Malayalam Radio" else "Open Tamil Radio")
                 }
             }
 
@@ -4144,6 +4982,9 @@ class MainActivity : ComponentActivity() {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(station.name, style = MaterialTheme.typography.titleMedium)
                         Text(station.frequency, color = Color(0xFFB9C2D0))
+                        if (station.streamUrls.isEmpty() && !station.allowStreamDiscovery) {
+                            Text("Direct play link not verified", color = Color(0xFFFFC857), style = MaterialTheme.typography.bodySmall)
+                        }
                         if (isCurrent && isPlaying) {
                             Text("Playing now", color = Color(0xFF55E39B), style = MaterialTheme.typography.bodySmall)
                         }
@@ -4159,7 +5000,7 @@ class MainActivity : ComponentActivity() {
                         onClick = onOpenPage,
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
                     ) {
-                        Text("Open station")
+                        Text(if (station.name == "Radio Mango") "Mango page" else "Open station")
                     }
                     TextButton(
                         onClick = onToggleFavorite,
@@ -4170,11 +5011,14 @@ class MainActivity : ComponentActivity() {
                             color = if (isFavorite) Color(0xFFFFD54F) else Color(0xFFB9C2D0)
                         )
                     }
-                    Button(onClick = onPlayPause) {
+                    Button(
+                        onClick = onPlayPause,
+                        enabled = station.streamUrls.isNotEmpty() || station.allowStreamDiscovery
+                    ) {
                         Text(
                             when {
                                 isLoading -> "Loading"
-                                station.streamUrls.isEmpty() -> "Play"
+                                station.streamUrls.isEmpty() && !station.allowStreamDiscovery -> "Unavailable"
                                 isCurrent && isPlaying -> "Pause"
                                 else -> "Play"
                             }
@@ -4192,10 +5036,15 @@ class MainActivity : ComponentActivity() {
         val preferences = remember(context) {
             context.getSharedPreferences("iptv_favorites", Context.MODE_PRIVATE)
         }
-        var playlistUrl by remember { mutableStateOf(iptvPlaylistUrl) }
+        var playlistUrl by remember {
+            mutableStateOf(preferences.getString("custom_playlist_url", "").orEmpty())
+        }
         val scope = rememberCoroutineScope()
 
-        BackHandler { settingsOpen = false }
+        BackHandler {
+            settingsOpen = false
+            iptvOpen = true
+        }
 
         Column(
             modifier = Modifier
@@ -4211,22 +5060,55 @@ class MainActivity : ComponentActivity() {
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text("Settings", style = MaterialTheme.typography.headlineMedium)
-                TextButton(onClick = { settingsOpen = false }) {
-                    Text("Home")
+                TextButton(onClick = {
+                    settingsOpen = false
+                    iptvOpen = true
+                }) {
+                    Text("IPTV")
                 }
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(ui.cardPadding)) {
-                    Text("IPTV playlist", style = MaterialTheme.typography.titleLarge)
+                    Text("Default IPTV", style = MaterialTheme.typography.titleLarge)
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        "Change the M3U source and load channels directly in K- Univese.",
+                        "The built-in playlist stays available. Its URL is hidden.",
                         color = Color(0xFFB9C2D0)
                     )
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                loadIptvPlaylist(DEFAULT_IPTV_PLAYLIST_URL)
+                                if (iptvPlaylistUrl == DEFAULT_IPTV_PLAYLIST_URL) {
+                                    preferences.edit()
+                                        .putString("active_playlist_url", DEFAULT_IPTV_PLAYLIST_URL)
+                                        .apply()
+                                }
+                            }
+                        },
+                        enabled = !iptvLoading,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (iptvLoading) "Loading…" else "Load default IPTV")
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(ui.cardPadding)) {
+                    Text("Add another playlist", style = MaterialTheme.typography.titleLarge)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        "Enter a separate M3U playlist here. The built-in source is not replaced.",
+                        color = Color(0xFFB9C2D0)
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
                     OutlinedTextField(
                         value = playlistUrl,
                         onValueChange = { playlistUrl = it },
@@ -4234,46 +5116,26 @@ class MainActivity : ComponentActivity() {
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Button(
+                        onClick = {
+                            val customUrl = playlistUrl.trim()
+                            preferences.edit().putString("custom_playlist_url", customUrl).apply()
+                            scope.launch {
+                                loadIptvPlaylist(customUrl)
+                                if (customUrl.isNotBlank() && iptvPlaylistUrl == customUrl) {
+                                    preferences.edit().putString("active_playlist_url", customUrl).apply()
+                                }
+                            }
+                        },
+                        enabled = !iptvLoading,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Button(
-                            onClick = {
-                                val trimmedUrl = playlistUrl.trim()
-                                iptvPlaylistUrl = trimmedUrl
-                                preferences.edit().putString("playlist_url", trimmedUrl).apply()
-                                scope.launch { loadIptvPlaylist(trimmedUrl) }
-                            },
-                            enabled = !iptvLoading,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(if (iptvLoading) "Loading…" else "Save & load")
-                        }
-                        TextButton(
-                            onClick = {
-                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE)
-                                    as? android.content.ClipboardManager
-                                clipboard?.setPrimaryClip(
-                                    android.content.ClipData.newPlainText("IPTV playlist", playlistUrl)
-                                )
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Copy link")
-                        }
+                        Text(if (iptvLoading) "Loading…" else "Save & load")
                     }
                     if (iptvError.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(10.dp))
                         Text(iptvError, color = Color(0xFFFF6B84))
-                    }
-                    if (!iptvLoading && iptvChannels.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Text(
-                            iptvChannels.size.toString() + " supported channels loaded",
-                            color = Color(0xFF13CFF0)
-                        )
                     }
                 }
             }
@@ -4290,6 +5152,7 @@ class MainActivity : ComponentActivity() {
         val isTv = isTelevisionDevice(context)
         var playerError by remember(channel.streamUrl) { mutableStateOf("") }
         var controlsVisible by remember(channel.streamUrl) { mutableStateOf(true) }
+        var videoStarted by remember(channel.streamUrl) { mutableStateOf(false) }
         var fillVideo by remember(channel.streamUrl) { mutableStateOf(true) }
         val player = remember(
             channel.streamUrl,
@@ -4308,14 +5171,23 @@ class MainActivity : ComponentActivity() {
             val mediaSourceFactory = DefaultMediaSourceFactory(
                 DefaultDataSource.Factory(context, httpFactory)
             )
+            val loadControl = DefaultLoadControl.Builder()
+                .setBufferDurationsMs(2_500, 12_000, 1_000, 2_000)
+                .setPrioritizeTimeOverSizeThresholds(true)
+                .build()
 
             ExoPlayer.Builder(context)
+                .setLoadControl(loadControl)
                 .setMediaSourceFactory(mediaSourceFactory)
                 .build()
                 .apply {
                     setMediaItem(buildIptvMediaItem(channel))
                     playWhenReady = true
                     addListener(object : Player.Listener {
+                        override fun onIsPlayingChanged(isPlaying: Boolean) {
+                            if (isPlaying) videoStarted = true
+                        }
+
                         override fun onPlayerError(error: PlaybackException) {
                             val cause = error.cause?.message ?: error.message.orEmpty()
                             playerError = "Playback error: ${error.errorCodeName}" +
@@ -4327,8 +5199,8 @@ class MainActivity : ComponentActivity() {
         }
 
         DisposableEffect(player) {
-            mediaNotificationController.attach(player)
-            onDispose { mediaNotificationController.detach(player)
+            runCatching { mediaNotificationController.attach(player) }.onFailure { android.util.Log.e("KTelePlayer", "Media controls unavailable", it) }
+            onDispose { runCatching { mediaNotificationController.detach(player) }
                 player.release() }
         }
 
@@ -4421,7 +5293,7 @@ class MainActivity : ComponentActivity() {
 
             // Keep this out of the way during playback. Pause the channel to
             // switch between a cropped full-screen picture and the full frame.
-            if (controlsVisible) {
+            if (controlsVisible && !videoStarted) {
                 Button(
                     onClick = { fillVideo = !fillVideo },
                     modifier = Modifier
@@ -4444,25 +5316,93 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun openInAppBrowser(url: String, radioOnly: Boolean = false) {
-        selectedBrowserUrl = url
-        radioOnlyMode = radioOnly
+    private fun clearPrimaryScreenRoutes() {
         homeOpen = false
         menuOpen = false
         mediaHubOpen = false
+        stremioCatalogOpen = false
+        torrentHubOpen = false
+        musicBrowserOpen = false
+        malayalamRadioOpen = false
+        telegramLoginOpen = false
+        browserOpen = false
         settingsOpen = false
         iptvOpen = false
+    }
+
+    private fun openInAppBrowser(url: String, radioOnly: Boolean = false) {
+        clearPrimaryScreenRoutes()
+        selectedBrowserUrl = url
+        radioOnlyMode = radioOnly
+        browserOpen = true
+    }
+
+    private fun openMediaHub() {
+        clearPrimaryScreenRoutes()
+        radioOnlyMode = false
+        mediaHubOpen = true
+    }
+
+    private fun openMediaDestination(destination: String) {
+        clearPrimaryScreenRoutes()
+        radioOnlyMode = false
+        when (destination) {
+            "iptv" -> iptvOpen = true
+            "radio" -> {
+                radioCategory = "Malayalam"
+                malayalamRadioOpen = true
+            }
+            "tamil-radio" -> {
+                radioCategory = "Tamil"
+                malayalamRadioOpen = true
+            }
+            "telegram" -> telegramLoginOpen = true
+            else -> mediaHubOpen = true
+        }
+    }
+
+    private fun openBrowserHome() {
+        clearPrimaryScreenRoutes()
+        selectedBrowserUrl = null
+        radioOnlyMode = false
         browserOpen = true
     }
 
     private fun openMusicInAppBrowser() {
-        homeOpen = false
-        menuOpen = false
-        mediaHubOpen = false
-        settingsOpen = false
-        iptvOpen = false
-        browserOpen = false
+        clearPrimaryScreenRoutes()
+        selectedBrowserUrl = null
+        radioOnlyMode = false
         musicBrowserOpen = true
+    }
+
+    private fun openTorrentHub() {
+        clearPrimaryScreenRoutes()
+        selectedBrowserUrl = null
+        radioOnlyMode = false
+        torrentHubOpen = true
+    }
+
+    private fun openStremioCatalog() {
+        clearPrimaryScreenRoutes()
+        selectedBrowserUrl = null
+        radioOnlyMode = false
+        stremioCatalogOpen = true
+    }
+
+    private fun openMagnetWithExternalPlayer(source: StremioPlaybackSource) {
+        try {
+            val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(source.magnet))
+            startActivity(Intent.createChooser(viewIntent, "Choose Magnet Player"))
+        } catch (exception: Exception) {
+            showTorrentSource(
+                rawUrl = source.magnet,
+                assumeTorrent = true,
+                titleOverride = source.title,
+                videoQuality = source.videoQuality,
+                audioQualities = source.audioQualities
+            )
+            torrentError = "No external app handles magnet links. Use built-in Play or install Magnet Player."
+        }
     }
 
 
@@ -4501,6 +5441,15 @@ class MainActivity : ComponentActivity() {
            var showPlayerMenu by remember { mutableStateOf(false) }
            val browseSearchFocusRequester = remember { FocusRequester() }
           var musicWebView by remember { mutableStateOf<WebView?>(null) }
+          var musicRendererGone by remember { mutableStateOf(false) }
+          var musicTab by remember { mutableStateOf("home") }
+          var homeSpeedSongs by remember { mutableStateOf<List<KUniverseSong>>(emptyList()) }
+          var homeSuggestedSongs by remember { mutableStateOf<List<KUniverseSong>>(emptyList()) }
+          var homeSections by remember { mutableStateOf<List<MusicHomeSection>>(emptyList()) }
+          var homeArtists by remember { mutableStateOf<List<KUniverseSong>>(emptyList()) }
+          var homeLoading by remember { mutableStateOf(true) }
+          var homeLoadAttempt by remember { mutableStateOf(0) }
+          var homeMenuSongKey by remember { mutableStateOf<String?>(null) }
           val musicContext = LocalContext.current
           val musicScope = rememberCoroutineScope()
           val musicPlayer = remember(musicContext) {
@@ -4530,13 +5479,14 @@ class MainActivity : ComponentActivity() {
           var playNextRelatedSong: () -> Unit = {}
 
           DisposableEffect(musicPlayer) {
-              mediaNotificationController.attach(musicPlayer)
+              runCatching { mediaNotificationController.attach(musicPlayer) }.onFailure { android.util.Log.e("KTelePlayer", "Media controls unavailable", it) }
               val listener = object : Player.Listener {
                   override fun onIsPlayingChanged(playing: Boolean) { isPlaying = playing }
                   override fun onPlaybackStateChanged(state: Int) {
                       if (state == Player.STATE_READY) {
                           isLoadingSong = false
                           playbackDurationMs = musicPlayer.duration.coerceAtLeast(0L)
+                          playbackError = null
                       } else if (state == Player.STATE_ENDED) {
                           when (repeatMode) {
                               Player.REPEAT_MODE_ONE -> {
@@ -4560,14 +5510,18 @@ class MainActivity : ComponentActivity() {
                       } else {
                           isLoadingSong = false
                           isPlaying = false
-                          playbackError = "This song could not be played right now (${error.errorCodeName})."
+                          val cause = generateSequence(error as Throwable?) { it.cause }
+                              .mapNotNull { it.message?.takeIf(String::isNotBlank) }
+                              .firstOrNull()
+                          playbackError = "Playback failed (${error.errorCodeName})" +
+                              if (cause.isNullOrBlank()) "." else ": $cause"
                       }
                   }
               }
               musicPlayer.addListener(listener)
               onDispose {
                   musicPlayer.removeListener(listener)
-                  mediaNotificationController.detach(musicPlayer)
+                  runCatching { mediaNotificationController.detach(musicPlayer) }
                   musicPlayer.release()
               }
           }
@@ -4634,6 +5588,7 @@ class MainActivity : ComponentActivity() {
                }
 
                if (queryOverride != null) browseSearchQuery = query
+               musicTab = "search"
                browseSearchSubmitted = true
                browseSearchLoading = true
                browseSearchMessage = null
@@ -4654,6 +5609,7 @@ class MainActivity : ComponentActivity() {
 
            fun openSong(song: KUniverseSong) {
                if (song.resultType != "song") {
+                   musicTab = "search"
                    browseSearchQuery = song.title
                    browseSearchSubmitted = true
                    browseSearchLoading = true
@@ -4708,6 +5664,7 @@ class MainActivity : ComponentActivity() {
           fun togglePlayback() {
               if (isLoadingSong) return
               if (musicPlayer.mediaItemCount == 0) openSong(selectedSong)
+              else if (musicPlayer.playbackState == Player.STATE_IDLE) openSong(selectedSong.copy(streamUrl = null))
               else if (musicPlayer.playbackState == Player.STATE_ENDED) {
                   musicPlayer.seekTo(0L)
                   musicPlayer.play()
@@ -4779,6 +5736,7 @@ class MainActivity : ComponentActivity() {
 
           BackHandler {
               when {
+                  musicMode == "browse" && musicTab != "home" -> musicTab = "home"
                   musicMode == "browse" && musicWebView?.canGoBack() == true -> musicWebView?.goBack()
                   musicMode == "now" -> musicMode = "browse"
                   else -> closeMusicBrowser()
@@ -4843,6 +5801,51 @@ class MainActivity : ComponentActivity() {
                   }
               }
               lyricsLoading = false
+          }
+
+          LaunchedEffect(homeLoadAttempt) {
+              homeLoading = true
+              val homeData = withContext(Dispatchers.IO) {
+                  coroutineScope {
+                      val latestMalayalam = async { loadMusicHomeSongs("latest malayalam songs", 24) }
+                      val latestTamil = async { loadMusicHomeSongs("latest tamil songs", 12) }
+                      val malayalamHits = async { loadMusicHomeSongs("malayalam hits", 20) }
+                      val tamilHits = async { loadMusicHomeSongs("tamil hits", 20) }
+                      val topTracks = async { loadMusicHomeSongs("top tracks tamil", 12) }
+                      val sadMelodies = async { loadMusicHomeSongs("sad melodies tamil", 12) }
+                      val tamilTrending = async { loadMusicHomeSongs("tamil hits", 12) }
+                      val artistsDeferred = listOf(
+                          "Harris Jayaraj",
+                          "Ilaiyaraaja",
+                          "A.R. Rahman",
+                          "Anirudh Ravichander",
+                          "K.J. Yesudas",
+                          "Sushin Shyam"
+                      ).map { name -> async { loadMusicHomeArtist(name) } }
+
+                      val latest = latestMalayalam.await()
+                      val tamil = latestTamil.await()
+                      val speedList = (latest.take(18) + tamil.take(9))
+                          .distinctBy { musicSongKey(it) }
+                      val hits = malayalamHits.await() + tamilHits.await()
+                      val used = speedList.map { musicSongKey(it) }.toSet()
+                      val suggestedList = hits.filterNot { musicSongKey(it) in used }
+                          .distinctBy { musicSongKey(it) }.take(20)
+                      val sectionList = listOf(
+                          MusicHomeSection("Top Tracks", "top tracks tamil", topTracks.await()),
+                          MusicHomeSection("Sad Melodies", "sad melodies tamil", sadMelodies.await()),
+                          MusicHomeSection("Tamil Hits", "tamil hits", tamilTrending.await())
+                      )
+                      val artistList = artistsDeferred.mapNotNull { it.await() }
+                          .distinctBy { it.sourceId ?: it.title }
+                      MusicHomeData(speedList, suggestedList, sectionList, artistList)
+                  }
+              }
+              homeSpeedSongs = homeData.speedSongs
+              homeSuggestedSongs = homeData.suggestedSongs
+              homeSections = homeData.sections
+              homeArtists = homeData.artists
+              homeLoading = false
           }
 
           when (musicMode) {
@@ -4937,6 +5940,11 @@ class MainActivity : ComponentActivity() {
                                   )
                               }
                           }
+                          when {
+                              isLoadingSong -> Text("Loading audio…", color = Color(0xFFB8C7BC), fontSize = 12.sp)
+                              playbackError != null -> Text(playbackError.orEmpty(), color = Color(0xFFFFA6B2), fontSize = 12.sp)
+                              playbackDurationMs > 0L && !isPlaying -> Text("Ready — tap Play to start audio", color = Color(0xFFB8C7BC), fontSize = 12.sp)
+                          }
                           Spacer(modifier = Modifier.height(18.dp))
                           Slider(
                               value = playbackPositionMs.toFloat().coerceIn(
@@ -5023,6 +6031,30 @@ class MainActivity : ComponentActivity() {
                                       color = if (repeatMode == Player.REPEAT_MODE_OFF) Color.White else Color(0xFF8CF5A7),
                                       fontSize = 26.sp
                                   )
+                              }
+                          }
+                          playbackError?.let { error ->
+                              Card(
+                                  modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                                  colors = androidx.compose.material3.CardDefaults.cardColors(
+                                      containerColor = Color(0xFF3A2026)
+                                  )
+                              ) {
+                                  Row(
+                                      modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                                      verticalAlignment = Alignment.CenterVertically
+                                  ) {
+                                      Text(
+                                          error,
+                                          color = Color(0xFFFFC9CF),
+                                          fontSize = 12.sp,
+                                          modifier = Modifier.weight(1f)
+                                      )
+                                      TextButton(
+                                          onClick = { openSong(selectedSong.copy(streamUrl = null)) },
+                                          enabled = !isLoadingSong
+                                      ) { Text("Retry", color = Color.White) }
+                                  }
                               }
                           }
                           Spacer(modifier = Modifier.height(18.dp))
@@ -5215,10 +6247,15 @@ class MainActivity : ComponentActivity() {
                           TextButton(onClick = { closeMusicBrowser() }) { Text("‹", color = Color.White, fontSize = 30.sp) }
                           AppLogo(modifier = Modifier.size(32.dp))
                           Text("Browse Music", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).padding(start = 10.dp))
-                           TextButton(onClick = { browseSearchFocusRequester.requestFocus() }) {
+                           TextButton(onClick = { musicTab = "search" }) {
                                Text("Search All Songs", color = Color(0xFF8CF5A7), fontSize = 11.sp)
                           }
                       }
+                      if (musicTab == "search") {
+                       LaunchedEffect(Unit) {
+                           delay(150)
+                           runCatching { browseSearchFocusRequester.requestFocus() }
+                       }
                        OutlinedTextField(
                            value = browseSearchQuery,
                            onValueChange = {
@@ -5271,7 +6308,39 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
-                       if (browseSearchSubmitted) {
+                      }
+                       if (musicTab == "home") {
+                           MusicHomeContent(
+                               speedSongs = homeSpeedSongs,
+                               suggestedSongs = homeSuggestedSongs,
+                               sections = homeSections,
+                               artists = homeArtists,
+                               loading = homeLoading,
+                               menuSongKey = homeMenuSongKey,
+                               songKey = { musicSongKey(it) },
+                               isLiked = { song -> likedSongItems.any { musicSongKey(it) == musicSongKey(song) } },
+                               onMenuChange = { homeMenuSongKey = it },
+                               onPlay = { song, list ->
+                                   musicQueue = list
+                                   openSong(song)
+                               },
+                               onToggleLike = { toggleLikedSong(it) },
+                               onShowMore = { section ->
+                                   browseSearchQuery = section.query
+                                   searchAllSongs(section.query)
+                               },
+                               onArtistClick = { artist -> openSong(artist) },
+                               onShowAllArtists = { musicTab = "artists" },
+                               onRetry = { homeLoadAttempt += 1 },
+                               modifier = Modifier.fillMaxWidth().weight(1f)
+                           )
+                       } else if (musicTab == "artists") {
+                           MusicArtistsContent(
+                               artists = homeArtists,
+                               onArtistClick = { artist -> openSong(artist) },
+                               modifier = Modifier.fillMaxWidth().weight(1f)
+                           )
+                       } else if (browseSearchSubmitted) {
                            if (browseSearchLoading) {
                                Box(
                                    modifier = Modifier.fillMaxWidth().weight(1f),
@@ -5339,6 +6408,25 @@ class MainActivity : ComponentActivity() {
                                    }
                                }
                            }
+                       } else if (musicTab == "search") {
+                           Box(
+                               modifier = Modifier.fillMaxWidth().weight(1f).padding(24.dp),
+                               contentAlignment = Alignment.Center
+                           ) {
+                               Text("Type a song, album, or artist name and tap Search.", color = Color(0xFFB4D6B8))
+                           }
+                       } else if (musicRendererGone) {
+                           Column(
+                               modifier = Modifier.fillMaxWidth().weight(1f).padding(24.dp),
+                               verticalArrangement = Arrangement.Center,
+                               horizontalAlignment = Alignment.CenterHorizontally
+                           ) {
+                               Text("The music page stopped loading.", color = Color.White)
+                               Spacer(modifier = Modifier.height(6.dp))
+                               Text("You can still search songs above, or try loading the page again.", color = Color(0xFFB4D6B8), fontSize = 12.sp)
+                               Spacer(modifier = Modifier.height(12.dp))
+                               Button(onClick = { musicRendererGone = false }) { Text("Retry") }
+                           }
                        } else {
                            AndroidView(
                                factory = { viewContext ->
@@ -5354,6 +6442,26 @@ class MainActivity : ComponentActivity() {
                                        settings.allowFileAccess = true
                                        webChromeClient = WebChromeClient()
                                        webViewClient = object : WebViewClient() {
+                                           // shouldInterceptRequest runs on a background thread, where
+                                           // WebView.getUrl() is not allowed (it crashes on Android 16).
+                                           @Volatile private var currentPageUrl: String = MUSIC_SITE_URL
+                                           override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                                               currentPageUrl = url
+                                               super.onPageStarted(view, url, favicon)
+                                           }
+                                           override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                                               currentPageUrl = url
+                                               super.doUpdateVisitedHistory(view, url, isReload)
+                                           }
+                                           override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                                               // Without this, Android closes the whole app when the page's renderer stops.
+                                               recordWebViewRendererGone("Music", view.url, detail)
+                                               (view.parent as? android.view.ViewGroup)?.removeView(view)
+                                               view.destroy()
+                                               if (musicWebView === view) musicWebView = null
+                                               musicRendererGone = true
+                                               return true
+                                           }
                                            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                                                val url = request.url.toString()
                                                if (!isAutoEmbedUrl(view.url?.toString().orEmpty()) &&
@@ -5371,7 +6479,7 @@ class MainActivity : ComponentActivity() {
                                                return scheme != "http" && scheme != "https"
                                            }
                                            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                                               if (!isAutoEmbedUrl(view.url?.toString().orEmpty()) &&
+                                               if (!isAutoEmbedUrl(currentPageUrl) &&
                                                     !isAutoEmbedUrl(request.url.toString()) &&
                                                     isBlockedAdRequest(request.url.toString())) {
                                                     return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
@@ -5380,7 +6488,7 @@ class MainActivity : ComponentActivity() {
                                            }
                                            @Suppress("DEPRECATION")
                                            override fun shouldInterceptRequest(view: WebView, url: String): WebResourceResponse? {
-                                               if (!isAutoEmbedUrl(view.url?.toString().orEmpty()) &&
+                                               if (!isAutoEmbedUrl(currentPageUrl) &&
                                                 !isAutoEmbedUrl(url) &&
                                                 isBlockedAdRequest(url)) return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
                                                return super.shouldInterceptRequest(view, url)
@@ -5405,7 +6513,9 @@ class MainActivity : ComponentActivity() {
                            )
                        }
                       Row(modifier = Modifier.fillMaxWidth().background(Color(0xFF123A23)).padding(vertical = 5.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                         TextButton(onClick = { musicWebView?.reload() }) { Text("⌕  Browse", color = Color.White, fontSize = 12.sp) }
+                         TextButton(onClick = { musicTab = "home" }) { Text("⌂  Home", color = if (musicTab == "home") Color.White else Color(0xFF8CF5A7), fontSize = 12.sp) }
+                         TextButton(onClick = { musicTab = "search" }) { Text("⌕  Search", color = if (musicTab == "search") Color.White else Color(0xFF8CF5A7), fontSize = 12.sp) }
+                         TextButton(onClick = { musicTab = "artists" }) { Text("♬  Artists", color = if (musicTab == "artists") Color.White else Color(0xFF8CF5A7), fontSize = 12.sp) }
                          TextButton(onClick = { libraryTab = "liked"; musicMode = "library" }) { Text("♥  Library", color = Color(0xFF8CF5A7), fontSize = 12.sp) }
                           TextButton(onClick = { closeMusicBrowser() }) { Text("‹  Media", color = Color(0xFFBDBDBD), fontSize = 12.sp) }
                       }
@@ -5491,31 +6601,13 @@ class MainActivity : ComponentActivity() {
                 }
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Button(
-                onClick = {
-                    menuOpen = false
-                    telegramLoginOpen = true
-                }
-            ) {
-                Text("Telegram Login")
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Text(
-                text = "ടെലിഗ്രാം വീഡിയോസ് കാണുന്നതിനായി ലോഗിൻ ചെയ്യുക",
-                style = MaterialTheme.typography.bodyMedium,
-                color = Color(0xFFB9C2D0)
-            )
         }
     }
 
     @Composable
     private fun TelegramLoginScreen() {
         val ui = rememberUiMetrics()
-        var input by remember { mutableStateOf("") }
+        var input by remember(stage) { mutableStateOf("") }
 
         BackHandler {
             telegramLoginOpen = false
@@ -5588,12 +6680,10 @@ class MainActivity : ComponentActivity() {
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Button(
-                    onClick = {
-                        submit(input)
-                        input = ""
-                    }
+                    onClick = { submit(input) },
+                    enabled = !authRequestInFlight
                 ) {
-                    Text("Next")
+                    Text(if (authRequestInFlight) "Please wait..." else "Next")
                 }
             }
 
@@ -5635,23 +6725,23 @@ class MainActivity : ComponentActivity() {
                         style = MaterialTheme.typography.bodySmall,
                         color = Color(0xFFB9C2D0)
                     )
+                    Text(
+                        "Version " + BuildConfig.VERSION_NAME,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF13CFF0)
+                    )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = { mediaHubOpen = false; settingsOpen = true }) {
-                        Text("Settings")
-                    }
-                    TextButton(onClick = {
-                        mediaHubOpen = false
-                        menuOpen = true
-                    }) {
-                        Text("Back")
-                    }
+                TextButton(onClick = {
+                    mediaHubOpen = false
+                    menuOpen = true
+                }) {
+                    Text("Back")
                 }
             }
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(modifier = Modifier.fillMaxWidth().clickable { openMediaDestination("iptv") }) {
                 Column(modifier = Modifier.padding(ui.cardPadding)) {
                     Text("IPTV", style = MaterialTheme.typography.titleLarge)
                     Spacer(modifier = Modifier.height(6.dp))
@@ -5662,8 +6752,7 @@ class MainActivity : ComponentActivity() {
                     Spacer(modifier = Modifier.height(14.dp))
                     Button(
                         onClick = {
-                            mediaHubOpen = false
-                            iptvOpen = true
+                            openMediaDestination("iptv")
                         }
                     ) {
                         Text("Open IPTV")
@@ -5673,7 +6762,7 @@ class MainActivity : ComponentActivity() {
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(modifier = Modifier.fillMaxWidth().clickable { openMusicInAppBrowser() }) {
                 Column(modifier = Modifier.padding(ui.cardPadding)) {
                     Text("Music", style = MaterialTheme.typography.titleLarge)
                     Spacer(modifier = Modifier.height(6.dp))
@@ -5690,53 +6779,48 @@ class MainActivity : ComponentActivity() {
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { openStremioCatalog() }
+            ) {
                 Column(modifier = Modifier.padding(ui.cardPadding)) {
-                    Text("OTT Movies", style = MaterialTheme.typography.titleLarge)
+                    Text("Torrent Live Movies & Series", style = MaterialTheme.typography.titleLarge)
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        "Browse OTT movie websites inside the app.",
+                        "Browse Nuvio catalogs and play Torrentio streams with Magnet Player.",
                         color = Color(0xFFB9C2D0)
                     )
                     Spacer(modifier = Modifier.height(14.dp))
-                    ottMovieSources.forEach { source ->
-                        TextButton(
-                            onClick = {
-                                mediaHubOpen = false
-                                selectedBrowserUrl = source.url
-                                browserOpen = true
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(source.name, modifier = Modifier.fillMaxWidth())
-                        }
+                    Button(
+                        onClick = { openStremioCatalog() },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Browse Movies & Series")
                     }
                 }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(modifier = Modifier.fillMaxWidth().clickable { openMediaDestination("radio") }) {
                 Column(modifier = Modifier.padding(ui.cardPadding)) {
-                    Text("Malayalam Radio", style = MaterialTheme.typography.titleLarge)
+                    Text("Radio", style = MaterialTheme.typography.titleLarge)
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        "പേര്, ചിത്രം, Play/Pause ബട്ടൺ എന്നിവയോടെ മലയാളം റേഡിയോ കേൾക്കാം.",
+                        "മലയാളം, തമിഴ് FM സ്റ്റേഷനുകൾ ഒരൊറ്റ Radio ഭാഗത്ത് കേൾക്കാം.",
                         color = Color(0xFFB9C2D0)
                     )
                     Spacer(modifier = Modifier.height(14.dp))
-                    Button(onClick = {
-                        mediaHubOpen = false
-                        malayalamRadioOpen = true
-                    }) {
-                        Text("Open Malayalam Radio")
+                    Button(onClick = { openMediaDestination("radio") }) {
+                        Text("Open Radio")
                     }
                 }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(modifier = Modifier.fillMaxWidth().clickable { openMediaDestination("telegram") }) {
                 Column(modifier = Modifier.padding(ui.cardPadding)) {
                     Text("Telegram Videos", style = MaterialTheme.typography.titleLarge)
                     Spacer(modifier = Modifier.height(6.dp))
@@ -5747,8 +6831,7 @@ class MainActivity : ComponentActivity() {
                     Spacer(modifier = Modifier.height(14.dp))
                     Button(
                         onClick = {
-                            mediaHubOpen = false
-                            telegramLoginOpen = true
+                            openMediaDestination("telegram")
                         }
                     ) {
                         Text("Telegram Login")
@@ -5758,7 +6841,7 @@ class MainActivity : ComponentActivity() {
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(modifier = Modifier.fillMaxWidth().clickable { openTorrentHub() }) {
                 Column(modifier = Modifier.padding(ui.cardPadding)) {
                     Text("K-torr", style = MaterialTheme.typography.titleLarge)
                     Spacer(modifier = Modifier.height(6.dp))
@@ -5768,10 +6851,7 @@ class MainActivity : ComponentActivity() {
                     )
                     Spacer(modifier = Modifier.height(14.dp))
                     Button(
-                        onClick = {
-                            mediaHubOpen = false
-                            torrentHubOpen = true
-                        }
+                        onClick = { openTorrentHub() }
                     ) {
                         Text("Open K-torr")
                     }
@@ -5779,7 +6859,7 @@ class MainActivity : ComponentActivity() {
             }
 
             Spacer(modifier = Modifier.height(16.dp))
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(modifier = Modifier.fillMaxWidth().clickable { openBrowserHome() }) {
                 Column(modifier = Modifier.padding(ui.cardPadding)) {
                     Text("Torrent Video Browser", style = MaterialTheme.typography.titleLarge)
                     Spacer(modifier = Modifier.height(6.dp))
@@ -5789,11 +6869,7 @@ class MainActivity : ComponentActivity() {
                     )
                     Spacer(modifier = Modifier.height(14.dp))
                     Button(
-                        onClick = {
-                            mediaHubOpen = false
-                            selectedBrowserUrl = null
-                            browserOpen = true
-                        }
+                        onClick = { openBrowserHome() }
                     ) {
                         Text("Torrent Video Browser")
                     }
@@ -5888,6 +6964,7 @@ class MainActivity : ComponentActivity() {
         val initialUrl = selectedBrowserUrl ?: "https://www.google.com"
         var urlText by remember(initialUrl) { mutableStateOf(initialUrl) }
         var searchQuery by remember { mutableStateOf("") }
+        var pageError by remember(initialUrl) { mutableStateOf<String?>(null) }
         var browserStartUrl by remember(initialUrl) { mutableStateOf(initialUrl) }
         var browserHome by remember(initialUrl) { mutableStateOf(selectedBrowserUrl == null) }
         var browserView by remember { mutableStateOf<WebView?>(null) }
@@ -6010,8 +7087,7 @@ class MainActivity : ComponentActivity() {
                 urlText = initialUrl
             } else {
                 selectedBrowserUrl = null
-                radioOnlyMode = false
-                browserOpen = false
+                openMediaHub()
             }
         }
 
@@ -6116,6 +7192,25 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                if (pageError != null) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                        Text(pageError.orEmpty(), color = MaterialTheme.colorScheme.error)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = { pageError = null; browserView?.reload() }) {
+                                Text("Retry")
+                            }
+                            TextButton(onClick = {
+                                runCatching {
+                                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(urlText)))
+                                }.onFailure { pageError = "No external browser is available." }
+                            }) {
+                                Text("Open in browser")
+                            }
+                            TextButton(onClick = { openMediaHub() }) { Text("Back to Media") }
+                        }
+                    }
+                }
+
                 AndroidView(
                 factory = { viewContext ->
                     WebView(viewContext).apply {
@@ -6151,6 +7246,52 @@ class MainActivity : ComponentActivity() {
                             showTorrentSource(url, assumeTorrent = isTorrentDownload)
                         }
                         webViewClient = object : WebViewClient() {
+                            // shouldInterceptRequest runs on a background thread, where
+                            // WebView.getUrl() is not allowed (it crashes on Android 16).
+                            @Volatile private var currentPageUrl: String = ""
+
+                            override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                                currentPageUrl = url
+                                super.doUpdateVisitedHistory(view, url, isReload)
+                            }
+
+                            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                                // Keep the app open if the website's renderer stops.
+                                recordWebViewRendererGone("Browser", view.url, detail)
+                                pageError = "This page stopped working. Go back to Media and open it again."
+                                (view.parent as? android.view.ViewGroup)?.removeView(view)
+                                view.destroy()
+                                return true
+                            }
+
+                            override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                                currentPageUrl = url
+                                pageError = null
+                                super.onPageStarted(view, url, favicon)
+                            }
+
+                            override fun onReceivedError(
+                                view: WebView,
+                                request: WebResourceRequest,
+                                error: WebResourceError
+                            ) {
+                                if (request.isForMainFrame) {
+                                    pageError = "Could not load this page. Check your connection and try again."
+                                }
+                                super.onReceivedError(view, request, error)
+                            }
+
+                            override fun onReceivedHttpError(
+                                view: WebView,
+                                request: WebResourceRequest,
+                                errorResponse: WebResourceResponse
+                            ) {
+                                if (request.isForMainFrame) {
+                                    pageError = "The server returned HTTP " + errorResponse.statusCode + ". Try again or open in your browser."
+                                }
+                                super.onReceivedHttpError(view, request, errorResponse)
+                            }
+
                             override fun shouldOverrideUrlLoading(
                                 view: WebView,
                                 request: WebResourceRequest
@@ -6188,7 +7329,7 @@ class MainActivity : ComponentActivity() {
                                 request: WebResourceRequest
                             ): WebResourceResponse? {
                                 val url = request.url.toString()
-                                if (!isAutoEmbedUrl(view.url?.toString().orEmpty()) &&
+                                if (!isAutoEmbedUrl(currentPageUrl) &&
                                     !isAutoEmbedUrl(url) &&
                                     isBlockedAdRequest(url)) {
                                     return WebResourceResponse(
@@ -6208,7 +7349,7 @@ class MainActivity : ComponentActivity() {
                                 view: WebView,
                                 url: String
                             ): WebResourceResponse? {
-                                if (!isAutoEmbedUrl(view.url?.toString().orEmpty()) &&
+                                if (!isAutoEmbedUrl(currentPageUrl) &&
                                     !isAutoEmbedUrl(url) &&
                                     isBlockedAdRequest(url)) {
                                     return WebResourceResponse(
@@ -6254,7 +7395,7 @@ class MainActivity : ComponentActivity() {
     @Composable
         private fun ListScreen() {
             val ui = rememberUiMetrics()
-            var input by remember {
+            var input by remember(stage) {
                 mutableStateOf("")
             }
 
@@ -6303,7 +7444,7 @@ class MainActivity : ComponentActivity() {
 
                         if (current == null) {
                             MediaPlayButton(
-                                onClick = { mediaHubOpen = true }
+                                onClick = { openMediaHub() }
                             )
 
                             Spacer(modifier = Modifier.height(12.dp))
@@ -6398,7 +7539,7 @@ class MainActivity : ComponentActivity() {
                         }
 
                         MediaPlayButton(
-                            onClick = { mediaHubOpen = true }
+                            onClick = { openMediaHub() }
                         )
 
                         Spacer(
@@ -6417,12 +7558,10 @@ class MainActivity : ComponentActivity() {
                         )
 
                         Button(
-                            onClick = {
-                                submit(input)
-                                input = ""
-                            }
+                            onClick = { submit(input) },
+                            enabled = !authRequestInFlight
                         ) {
-                            Text("Next")
+                            Text(if (authRequestInFlight) "Please wait..." else "Next")
                         }
                     }
                 }
