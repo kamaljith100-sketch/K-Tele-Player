@@ -5175,6 +5175,7 @@ class MainActivity : ComponentActivity() {
                       if (state == Player.STATE_READY) {
                           isLoadingSong = false
                           playbackDurationMs = musicPlayer.duration.coerceAtLeast(0L)
+                          playbackError = null
                       } else if (state == Player.STATE_ENDED) {
                           when (repeatMode) {
                               Player.REPEAT_MODE_ONE -> {
@@ -5198,7 +5199,11 @@ class MainActivity : ComponentActivity() {
                       } else {
                           isLoadingSong = false
                           isPlaying = false
-                          playbackError = "This song could not be played right now (${error.errorCodeName})."
+                          val cause = generateSequence(error as Throwable?) { it.cause }
+                              .mapNotNull { it.message?.takeIf(String::isNotBlank) }
+                              .firstOrNull()
+                          playbackError = "Playback failed (${error.errorCodeName})" +
+                              if (cause.isNullOrBlank()) "." else ": $cause"
                       }
                   }
               }
@@ -5348,6 +5353,7 @@ class MainActivity : ComponentActivity() {
           fun togglePlayback() {
               if (isLoadingSong) return
               if (musicPlayer.mediaItemCount == 0) openSong(selectedSong)
+              else if (musicPlayer.playbackState == Player.STATE_IDLE) openSong(selectedSong.copy(streamUrl = null))
               else if (musicPlayer.playbackState == Player.STATE_ENDED) {
                   musicPlayer.seekTo(0L)
                   musicPlayer.play()
@@ -5623,6 +5629,11 @@ class MainActivity : ComponentActivity() {
                                   )
                               }
                           }
+                          when {
+                              isLoadingSong -> Text("Loading audio…", color = Color(0xFFB8C7BC), fontSize = 12.sp)
+                              playbackError != null -> Text(playbackError.orEmpty(), color = Color(0xFFFFA6B2), fontSize = 12.sp)
+                              playbackDurationMs > 0L && !isPlaying -> Text("Ready — tap Play to start audio", color = Color(0xFFB8C7BC), fontSize = 12.sp)
+                          }
                           Spacer(modifier = Modifier.height(18.dp))
                           Slider(
                               value = playbackPositionMs.toFloat().coerceIn(
@@ -5709,6 +5720,30 @@ class MainActivity : ComponentActivity() {
                                       color = if (repeatMode == Player.REPEAT_MODE_OFF) Color.White else Color(0xFF8CF5A7),
                                       fontSize = 26.sp
                                   )
+                              }
+                          }
+                          playbackError?.let { error ->
+                              Card(
+                                  modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                                  colors = androidx.compose.material3.CardDefaults.cardColors(
+                                      containerColor = Color(0xFF3A2026)
+                                  )
+                              ) {
+                                  Row(
+                                      modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                                      verticalAlignment = Alignment.CenterVertically
+                                  ) {
+                                      Text(
+                                          error,
+                                          color = Color(0xFFFFC9CF),
+                                          fontSize = 12.sp,
+                                          modifier = Modifier.weight(1f)
+                                      )
+                                      TextButton(
+                                          onClick = { openSong(selectedSong.copy(streamUrl = null)) },
+                                          enabled = !isLoadingSong
+                                      ) { Text("Retry", color = Color.White) }
+                                  }
                               }
                           }
                           Spacer(modifier = Modifier.height(18.dp))
