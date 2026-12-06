@@ -1361,13 +1361,9 @@ private fun isMalayalamRadioStationPageUrl(rawUrl: String): Boolean {
     return malayalamRadioNonStationMarkers.none { marker -> pageName.contains(marker) }
 }
 
-private fun isTamilRadioStationPageUrl(rawUrl: String): Boolean {
-    val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return false
-    if (!isMalayalamRadioPageUrl(rawUrl)) return false
-
-    val pageName = uri.lastPathSegment?.lowercase().orEmpty()
-    return pageName.isNotBlank() && pageName !in setOf("index.html", "tamilradios.html")
-}
+private fun isTamilRadioStationPageUrl(rawUrl: String): Boolean =
+    isMalayalamRadioPageUrl(rawUrl) &&
+        tamilRadioStations.any { station -> station.pageUrl?.equals(rawUrl, ignoreCase = true) == true }
 
 private fun isMalayalamRadioStreamUrl(rawUrl: String): Boolean {
     val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return false
@@ -1424,11 +1420,9 @@ private val malayalamRadioStations = listOf(
         name = "Mirchi Kochi",
         frequency = "98.3 FM",
         imageUrl = "https://radiosindia.com/images/radiomirchi.jpg",
-        streamUrls = listOf(
-            "https://stream.aiir.com/dbv0rxpwp6ytv",
-            "https://sp14.instainternet.com/8050/stream"
-        ),
-        pageUrl = "https://radiosindia.com/radiomirchimalayalam.html"
+        streamUrls = emptyList(),
+        pageUrl = "https://radiosindia.com/radiomirchimalayalam.html",
+        allowStreamDiscovery = false
     ),
     MalayalamRadioStation(
         name = "Club FM",
@@ -1961,7 +1955,7 @@ private fun buildMalayalamRadioMediaItem(
 ): MediaItem = buildIptvMediaItem(
     IptvChannel(
         name = station.name,
-        category = "Malayalam Radio",
+        category = if (station.pageUrl?.let(::isTamilRadioStationPageUrl) == true) "Tamil Radio" else "Malayalam Radio",
         streamUrl = station.streamUrls[streamIndex]
     )
 )
@@ -2939,6 +2933,7 @@ class MainActivity : ComponentActivity() {
     private var musicBrowserOpen by mutableStateOf(false)
     private var selectedBrowserUrl by mutableStateOf<String?>(null)
     private var radioOnlyMode by mutableStateOf(false)
+    private var radioCategory by mutableStateOf("Malayalam")
     private var malayalamRadioOpen by mutableStateOf(false)
     private var iptvOpen by mutableStateOf(false)
     private var settingsOpen by mutableStateOf(false)
@@ -4566,7 +4561,6 @@ class MainActivity : ComponentActivity() {
     private fun MalayalamRadioScreen() {
         val context = LocalContext.current
         val ui = rememberUiMetrics()
-        var radioCategory by remember { mutableStateOf("Malayalam") }
         var stations by remember { mutableStateOf(malayalamRadioStations) }
         var directoryLoading by remember { mutableStateOf(true) }
         var selectedStation by remember { mutableStateOf<MalayalamRadioStation?>(null) }
@@ -5288,7 +5282,14 @@ class MainActivity : ComponentActivity() {
         radioOnlyMode = false
         when (destination) {
             "iptv" -> iptvOpen = true
-            "radio" -> malayalamRadioOpen = true
+            "radio" -> {
+                radioCategory = "Malayalam"
+                malayalamRadioOpen = true
+            }
+            "tamil-radio" -> {
+                radioCategory = "Tamil"
+                malayalamRadioOpen = true
+            }
             "telegram" -> telegramLoginOpen = true
             else -> mediaHubOpen = true
         }
@@ -6731,6 +6732,23 @@ class MainActivity : ComponentActivity() {
                         openMediaDestination("radio")
                     }) {
                         Text("Open Malayalam Radio")
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Card(modifier = Modifier.fillMaxWidth().clickable { openMediaDestination("tamil-radio") }) {
+                Column(modifier = Modifier.padding(ui.cardPadding)) {
+                    Text("Tamil Radio", style = MaterialTheme.typography.titleLarge)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        "9 Tamil FM stations with a separate station list and player.",
+                        color = Color(0xFFB9C2D0)
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Button(onClick = { openMediaDestination("tamil-radio") }) {
+                        Text("Open Tamil Radio")
                     }
                 }
             }
