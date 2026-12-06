@@ -4955,6 +4955,7 @@ class MainActivity : ComponentActivity() {
         val isTv = isTelevisionDevice(context)
         var playerError by remember(channel.streamUrl) { mutableStateOf("") }
         var controlsVisible by remember(channel.streamUrl) { mutableStateOf(true) }
+        var videoStarted by remember(channel.streamUrl) { mutableStateOf(false) }
         var fillVideo by remember(channel.streamUrl) { mutableStateOf(true) }
         val player = remember(
             channel.streamUrl,
@@ -4973,14 +4974,23 @@ class MainActivity : ComponentActivity() {
             val mediaSourceFactory = DefaultMediaSourceFactory(
                 DefaultDataSource.Factory(context, httpFactory)
             )
+            val loadControl = DefaultLoadControl.Builder()
+                .setBufferDurationsMs(2_500, 12_000, 1_000, 2_000)
+                .setPrioritizeTimeOverSizeThresholds(true)
+                .build()
 
             ExoPlayer.Builder(context)
+                .setLoadControl(loadControl)
                 .setMediaSourceFactory(mediaSourceFactory)
                 .build()
                 .apply {
                     setMediaItem(buildIptvMediaItem(channel))
                     playWhenReady = true
                     addListener(object : Player.Listener {
+                        override fun onIsPlayingChanged(isPlaying: Boolean) {
+                            if (isPlaying) videoStarted = true
+                        }
+
                         override fun onPlayerError(error: PlaybackException) {
                             val cause = error.cause?.message ?: error.message.orEmpty()
                             playerError = "Playback error: ${error.errorCodeName}" +
@@ -5086,7 +5096,7 @@ class MainActivity : ComponentActivity() {
 
             // Keep this out of the way during playback. Pause the channel to
             // switch between a cropped full-screen picture and the full frame.
-            if (controlsVisible) {
+            if (controlsVisible && !videoStarted) {
                 Button(
                     onClick = { fillVideo = !fillVideo },
                     modifier = Modifier
