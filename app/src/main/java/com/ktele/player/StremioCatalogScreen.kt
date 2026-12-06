@@ -52,6 +52,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -65,7 +68,7 @@ private const val TORRENTIO_MANIFEST_URL = "https://torrentio.strem.fun/manifest
 private const val NUVIO_BASE_URL = "https://catalog.nuvio.tv"
 private const val TORRENTIO_BASE_URL = "https://torrentio.strem.fun"
 
-private data class AddonCatalogChoice(val id: String, val type: String, val name: String)
+private data class AddonCatalogChoice(val id: String, val type: String, val name: String, val supportsSearch: Boolean)
 private data class AddonTitleItem(val id: String, val type: String, val name: String, val poster: String?, val releaseInfo: String?)
 private data class AddonEpisodeItem(val id: String, val season: Int, val episode: Int, val name: String)
 
@@ -105,7 +108,9 @@ private fun parseCatalogs(manifest: JSONObject): List<AddonCatalogChoice> {
             val id = item.optString("id").trim()
             val type = item.optString("type").trim().lowercase()
             val name = item.optString("name").trim().ifBlank { id }
-            if (id.isNotBlank() && type in setOf("movie", "series")) add(AddonCatalogChoice(id, type, name))
+            val extras = item.optJSONArray("extra") ?: JSONArray()
+            val supportsSearch = (0 until extras.length()).any { extras.optJSONObject(it)?.optString("name") == "search" }
+            if (id.isNotBlank() && type in setOf("movie", "series")) add(AddonCatalogChoice(id, type, name, supportsSearch))
         }
     }
 }
@@ -126,6 +131,17 @@ private suspend fun loadCatalogItems(catalog: AddonCatalogChoice, search: String
             }
         }
     }
+}
+
+private suspend fun loadGlobalSearch(catalogs: List<AddonCatalogChoice>, query: String): List<AddonTitleItem> = coroutineScope {
+    val searchable = catalogs.filter { it.supportsSearch && it.type in setOf("movie", "series") }
+    if (searchable.isEmpty()) throw IOException("Nuvio did not advertise searchable movie or series catalogs")
+    val responses = searchable.map { catalog ->
+        async { runCatching { loadCatalogItems(catalog, query) } }
+    }.awaitAll()
+    val successful = responses.filter { it.isSuccess }.flatMap { it.getOrThrow() }
+    if (successful.isEmpty() && responses.all { it.isFailure }) throw IOException("Nuvio search endpoints are unavailable")
+    successful.distinctBy { it.type + ":" + it.id }
 }
 
 private suspend fun loadSeriesEpisodes(id: String): List<AddonEpisodeItem> {
@@ -220,7 +236,7 @@ private suspend fun loadTorrentioStreams(type: String, id: String): List<Stremio
 }
 
 @Composable
-fun StremioCatalogScreen(onBack: () -> Unit, onPlay: (StremioPlaybackSource) -> Unit, onOpenMagnet: (StremioPlaybackSource) -> Unit) {
+fun StremioCatalogScreen(onBack: () -> Unit, onPlay: (StremioPlaybackSource) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var catalogs by remember { mutableStateOf<List<AddonCatalogChoice>>(emptyList()) }
@@ -271,8 +287,8 @@ fun StremioCatalogScreen(onBack: () -> Unit, onPlay: (StremioPlaybackSource) -> 
         }
     }
 
-    LaunchedEffect(selectedCatalog?.id, selectedCatalog?.type, submittedSearch, torrentioReady) {
-        val catalog = selectedCatalog ?: return@LaunchedEffect
+    LaunchedEffect(selectedCatalog?.id, selectedCatalog?.type, submittedSearch, catalogs) {
+        if (catalogs.isEmpty() || (submittedSearch.isBlank() && selectedCatalog == null)) return@LaunchedEffect
         loadingCatalog = true
         error = ""
         selectedTitle = null
@@ -280,10 +296,18 @@ fun StremioCatalogScreen(onBack: () -> Unit, onPlay: (StremioPlaybackSource) -> 
         selectedEpisode = null
         sources = emptyList()
         try {
-            titles = loadCatalogItems(catalog, submittedSearch)
+            titles = if (submittedSearch.isNotBlank()) {
+                loadGlobalSearch(catalogs, submittedSearch)
+            } else {
+                loadCatalogItems(selectedCatalog ?: throw IOException("Select a catalog"), "")
+            }
         } catch (exception: Exception) {
             titles = emptyList()
-            error = "Could not load catalog: ${exception.message ?: "try again"}"
+            error = if (submittedSearch.isNotBlank()) {
+                "Could not search all movie and series catalogs: " + (exception.message ?: "try again")
+            } else {
+                "Could not load catalog: " + (exception.message ?: "try again")
+            }
         } finally {
             loadingCatalog = false
         }
@@ -314,6 +338,11 @@ fun StremioCatalogScreen(onBack: () -> Unit, onPlay: (StremioPlaybackSource) -> 
             scope.launch {
                 try {
                     sources = loadTorrentioStreams("movie", title.id)
+                    videoFilter = when {
+                        sources.any { it.videoQuality == "1080p" } -> "1080p"
+                        sources.any { it.videoQuality == "720p" } -> "720p"
+                        else -> "All"
+                    }
                     if (sources.isEmpty()) error = "Torrentio has no streams for this title."
                 } catch (exception: Exception) {
                     error = "Could not load Torrentio streams: ${exception.message ?: "try again"}"
@@ -334,6 +363,11 @@ fun StremioCatalogScreen(onBack: () -> Unit, onPlay: (StremioPlaybackSource) -> 
         scope.launch {
             try {
                 sources = loadTorrentioStreams("series", episode.id)
+                videoFilter = when {
+                    sources.any { it.videoQuality == "1080p" } -> "1080p"
+                    sources.any { it.videoQuality == "720p" } -> "720p"
+                    else -> "All"
+                }
                 if (sources.isEmpty()) error = "Torrentio has no streams for this episode."
             } catch (exception: Exception) {
                 error = "Could not load Torrentio streams: ${exception.message ?: "try again"}"
@@ -380,13 +414,14 @@ fun StremioCatalogScreen(onBack: () -> Unit, onPlay: (StremioPlaybackSource) -> 
                     Text("Connecting to Nuvio and Torrentio…", color = Color(0xFFB9C2D0))
                 }
             }
-            if (catalogs.isNotEmpty()) {
+            if (catalogs.isNotEmpty() && submittedSearch.isBlank()) {
                 Text("MOVIES & SERIES CATEGORIES", color = Color(0xFF13CFF0), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                     catalogs.forEach { catalog ->
                         FilterPill(catalog.name, selectedCatalog?.id == catalog.id && selectedCatalog?.type == catalog.type) {
                             selectedCatalog = catalog
-                            submittedSearch = searchText.trim()
+                            searchText = ""
+                            submittedSearch = ""
                         }
                     }
                 }
@@ -395,7 +430,7 @@ fun StremioCatalogScreen(onBack: () -> Unit, onPlay: (StremioPlaybackSource) -> 
                 OutlinedTextField(
                     value = searchText,
                     onValueChange = { searchText = it },
-                    label = { Text("Search movies or series") },
+                    label = { Text("Search all movies and series") },
                     modifier = Modifier.weight(1f),
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -404,6 +439,10 @@ fun StremioCatalogScreen(onBack: () -> Unit, onPlay: (StremioPlaybackSource) -> 
                 Spacer(modifier = Modifier.width(8.dp))
                 Button(onClick = { submittedSearch = searchText.trim() }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) { Text("Search") }
             }
+            if (submittedSearch.isNotBlank()) {
+                TextButton(onClick = { searchText = ""; submittedSearch = ""; error = "" }) { Text("Clear search", color = Color(0xFF13CFF0)) }
+                Text("GLOBAL RESULTS · MOVIES + SERIES · ${titles.size}", color = Color(0xFF13CFF0), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
             if (loadingCatalog) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
@@ -411,7 +450,7 @@ fun StremioCatalogScreen(onBack: () -> Unit, onPlay: (StremioPlaybackSource) -> 
                     Text("Loading titles…", color = Color(0xFFB9C2D0))
                 }
             }
-            if (!loadingCatalog && titles.isEmpty() && error.isEmpty()) Text("No titles in this category yet.", color = Color(0xFFB9C2D0))
+            if (!loadingCatalog && titles.isEmpty() && error.isEmpty()) Text(if (submittedSearch.isNotBlank()) "No movies or series found for \"$submittedSearch\"." else "No titles in this category yet.", color = Color(0xFFB9C2D0))
             titles.take(80).forEach { title ->
                 Card(modifier = Modifier.fillMaxWidth().clickable { selectTitle(title) }, colors = CardDefaults.cardColors(containerColor = Color(0xFF1B1B1F))) {
                     Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -453,6 +492,7 @@ fun StremioCatalogScreen(onBack: () -> Unit, onPlay: (StremioPlaybackSource) -> 
                 }
             }
             if (sources.isNotEmpty()) {
+                if (videoFilter != "All") Text("Recommended in-app quality: $videoFilter. Choose All to see every resolution.", color = Color(0xFFB9C2D0), fontSize = 12.sp)
                 Text("VIDEO QUALITY", color = Color(0xFF75B7FF), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                     FilterPill("All", videoFilter == "All") { videoFilter = "All" }
@@ -465,7 +505,7 @@ fun StremioCatalogScreen(onBack: () -> Unit, onPlay: (StremioPlaybackSource) -> 
                 }
                 Text("Sources · ${filteredSources.size}", color = Color.White, fontWeight = FontWeight.SemiBold)
                 filteredSources.forEach { source ->
-                    SourceCard(source, { onPlay(source) }, { onOpenMagnet(source) }, {
+                    SourceCard(source, { onPlay(source) }, {
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         clipboard.setPrimaryClip(ClipData.newPlainText("Magnet link", source.magnet))
                         Toast.makeText(context, "Magnet link copied", Toast.LENGTH_SHORT).show()
@@ -489,7 +529,7 @@ private fun FilterPill(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun SourceCard(source: StremioPlaybackSource, onPlay: () -> Unit, onMagnet: () -> Unit, onCopy: () -> Unit) {
+private fun SourceCard(source: StremioPlaybackSource, onPlay: () -> Unit, onCopy: () -> Unit) {
     Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF1B1B1F)), modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(source.title, color = Color.White, fontWeight = FontWeight.Medium, fontSize = 13.sp)
@@ -499,8 +539,7 @@ private fun SourceCard(source: StremioPlaybackSource, onPlay: () -> Unit, onMagn
                 QualityBadge("AUDIO", source.audioQualities.joinToString(" · "), Color(0xFFFFB86B))
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Button(onClick = onPlay, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 7.dp, vertical = 8.dp)) { Text("▶ Play", fontSize = 12.sp) }
-                Button(onClick = onMagnet, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 7.dp, vertical = 8.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF292D38))) { Text("Magnet Player", fontSize = 11.sp) }
+                Button(onClick = onPlay, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 7.dp, vertical = 8.dp)) { Text("▶ Play in app", fontSize = 12.sp) }
                 TextButton(onClick = onCopy, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp)) { Text("Copy", fontSize = 12.sp) }
             }
         }

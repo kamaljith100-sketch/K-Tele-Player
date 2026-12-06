@@ -1964,9 +1964,9 @@ private const val VIDEO_REBUFFER_BUFFER_MS = 2_500
 private const val TORRENT_MIN_BUFFER_MS = 30_000
 private const val TORRENT_MAX_BUFFER_MS = 60_000
 private const val TORRENT_START_BUFFER_MS = 1_500
-private const val TORRENT_REBUFFER_BUFFER_MS = 3_000
+private const val TORRENT_REBUFFER_BUFFER_MS = 5_000
 private const val FALLBACK_START_COUNTDOWN_SECONDS = 3L
-private const val TORRENT_PREPARE_BYTES = 1024L * 1024L
+private const val TORRENT_PREPARE_BYTES = 2L * 1024L * 1024L
 
 // Use a small first range for quick startup, then larger ranges for throughput.
 private const val TELEGRAM_STREAM_INITIAL_CHUNK_BYTES = 256L * 1024L
@@ -3074,8 +3074,8 @@ class MainActivity : ComponentActivity() {
             val options = TorrentOptions.Builder()
                 .saveLocation(saveDirectory)
                 .removeFilesAfterStop(false)
-                .maxConnections(500)
-                .maxActiveDHT(200)
+                .maxConnections(150)
+                .maxActiveDHT(100)
                 // Start playback after a small initial buffer. TorrentDataSource
                 // will request the following pieces as ExoPlayer advances.
                 .prepareSize(TORRENT_PREPARE_BYTES)
@@ -3720,8 +3720,7 @@ class MainActivity : ComponentActivity() {
                                 audioQualities = source.audioQualities
                             )
                             startTorrent(download = false)
-                        },
-                        onOpenMagnet = { source -> openMagnetWithExternalPlayer(source) }
+                        }
                     )
                     if (torrentSourceUrl != null) TorrentSourceDialog()
                 }
@@ -3782,7 +3781,9 @@ class MainActivity : ComponentActivity() {
         var error by remember {
             mutableStateOf("")
         }
-        var qualityOverlayVisible by remember(item.fileId) { mutableStateOf(true) }
+        var qualityOverlayVisible by remember(item.fileId) { mutableStateOf(false) }
+        var playbackHasStarted by remember(item.fileId, item.localPath, item.torrent) { mutableStateOf(false) }
+        var playerView by remember(item.fileId, item.localPath, item.torrent) { mutableStateOf<PlayerView?>(null) }
         var activeVideoQuality by remember(item.fileId) { mutableStateOf(item.videoQuality) }
         var activeAudioQuality by remember(item.fileId) { mutableStateOf(item.audioQualities.joinToString(" · ")) }
 
@@ -3922,15 +3923,15 @@ class MainActivity : ComponentActivity() {
                     override fun onPlayerError(
                         exception: PlaybackException
                     ) {
-                        error =
+                        val decoderFailed = exception.errorCodeName == "ERROR_CODE_DECODING_FAILED"
+                        error = if (decoderFailed) {
+                            "This release's codec could not be decoded in-app. Choose a 1080p/720p source or try another release."
+                        } else {
                             "Playback error: " +
-                            exception.errorCodeName +
-                            " - " +
-                            (
-                                exception.cause?.message
-                                    ?: exception.message
-                                    ?: ""
-                            )
+                                exception.errorCodeName +
+                                " - " +
+                                (exception.cause?.message ?: exception.message ?: "")
+                        }
                     }
 
                     override fun onPositionDiscontinuity(
@@ -3966,7 +3967,6 @@ class MainActivity : ComponentActivity() {
             var bufferedMsPerWallMs = 0.0
             var hasBufferRate = false
             var lastBufferProgressTimeMs = previousSampleTimeMs
-            var hasStartedPlayback = false
             var bufferingStartedAtMs = previousSampleTimeMs
             var wasBuffering = false
 
@@ -4010,7 +4010,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 if (currentState == Player.STATE_READY && player.playWhenReady) {
-                    hasStartedPlayback = true
+                    playbackHasStarted = true
                 }
 
                 playbackState = currentState
@@ -4041,7 +4041,7 @@ class MainActivity : ComponentActivity() {
                     val detected = listOf(codec, channels).filter { it.isNotBlank() }.distinct().joinToString(" · ")
                     if (detected.isNotBlank()) activeAudioQuality = detected
                 }
-                if (isVideoPlaying) {
+                if (playbackHasStarted) {
                     showSubtitleColorOptions = false
                 }
                 estimatedStartSeconds =
@@ -4049,7 +4049,7 @@ class MainActivity : ComponentActivity() {
                         null
                     } else {
                         val targetBufferedMs =
-                            if (hasStartedPlayback) {
+                            if (playbackHasStarted) {
                                 VIDEO_REBUFFER_BUFFER_MS.toLong()
                             } else {
                                 VIDEO_START_BUFFER_MS.toLong()
@@ -4068,9 +4068,12 @@ class MainActivity : ComponentActivity() {
                                 ).toLong().coerceAtLeast(1L)
                             }
                             else -> {
-                                (FALLBACK_START_COUNTDOWN_SECONDS -
-                                    ((nowMs - bufferingStartedAtMs) / 1_000L))
-                                    .coerceAtLeast(1L)
+                                val elapsedSeconds = (nowMs - bufferingStartedAtMs) / 1_000L
+                                if (elapsedSeconds < FALLBACK_START_COUNTDOWN_SECONDS) {
+                                    FALLBACK_START_COUNTDOWN_SECONDS - elapsedSeconds
+                                } else {
+                                    null
+                                }
                             }
                         }
                     }
@@ -4092,6 +4095,13 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        LaunchedEffect(player, playerView, playbackHasStarted) {
+            if (playbackHasStarted) {
+                playerView?.hideController()
+                qualityOverlayVisible = false
+            }
+        }
+
         BackHandler {
             playing = null
         }
@@ -4099,24 +4109,29 @@ class MainActivity : ComponentActivity() {
         Box(
             modifier = Modifier.fillMaxSize()
         ) {
-            AppLogo(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(16.dp)
-                    .size(72.dp)
-            )
+            if (!playbackHasStarted) {
+                AppLogo(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(16.dp)
+                        .size(72.dp)
+                )
+            }
 
             AndroidView(
                 factory = { viewContext ->
                     PlayerView(viewContext).apply {
+                        playerView = this
                         this.player = player
                         subtitleView?.setStyle(
                             subtitleCaptionStyle(selectedSubtitlePreset.color.toInt())
                         )
                         keepScreenOn = true
                         useController = true
+                        controllerShowTimeoutMs = 2_500
+                        controllerAutoShow = false
                         setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
-                            qualityOverlayVisible = visibility == View.VISIBLE
+                            qualityOverlayVisible = playbackHasStarted && visibility == View.VISIBLE
                         })
                         resizeMode =
                             AspectRatioFrameLayout.RESIZE_MODE_ZOOM
@@ -4156,7 +4171,7 @@ class MainActivity : ComponentActivity() {
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (!isVideoPlaying) {
+                if (item.torrent == null && !playbackHasStarted) {
                     Button(
                         onClick = {
                             showSubtitleColorOptions = !showSubtitleColorOptions
@@ -4212,27 +4227,29 @@ class MainActivity : ComponentActivity() {
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     CircularProgressIndicator()
-                    Text(
-                        text = "Starting in",
-                        color = Color(0xFFFF3B4D),
-                        style = MaterialTheme.typography.bodyLarge
-                    )
                     val etaSeconds = estimatedStartSeconds
                     Text(
-                        text = etaSeconds?.let { "${it}s" } ?: "…",
-                        color = Color.Red,
-                        style = MaterialTheme.typography.headlineMedium
+                        text = etaSeconds?.let { "Starting in ${it}s" } ?: "Waiting for torrent data",
+                        color = Color.White,
+                        style = MaterialTheme.typography.bodyLarge
                     )
                 }
             }
 
             if (error.isNotEmpty()) {
-                Text(
-                    text = error,
+                Column(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(16.dp)
-                )
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(text = error)
+                    if (error.contains("codec", ignoreCase = true)) {
+                        Button(onClick = { playing = null }) {
+                            Text("Choose another source")
+                        }
+                    }
+                }
             }
         }
     }
@@ -5389,21 +5406,9 @@ class MainActivity : ComponentActivity() {
         stremioCatalogOpen = true
     }
 
-    private fun openMagnetWithExternalPlayer(source: StremioPlaybackSource) {
-        try {
-            val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(source.magnet))
-            startActivity(Intent.createChooser(viewIntent, "Choose Magnet Player"))
-        } catch (exception: Exception) {
-            showTorrentSource(
-                rawUrl = source.magnet,
-                assumeTorrent = true,
-                titleOverride = source.title,
-                videoQuality = source.videoQuality,
-                audioQualities = source.audioQualities
-            )
-            torrentError = "No external app handles magnet links. Use built-in Play or install Magnet Player."
-        }
-    }
+    
+
+    
 
 
       @Composable
@@ -6961,6 +6966,9 @@ class MainActivity : ComponentActivity() {
         val bookmarkPreferences = remember(browserContext) {
             browserContext.getSharedPreferences("browser_bookmarks", Context.MODE_PRIVATE)
         }
+        val defaultMovieForumBookmark = "https://www.1tamilmv.fr/index.php?/forums/forum/36-web-hd-itunes-hd-bluray/"
+        val defaultTamilMvHomeBookmark = "https://www.1tamilmv.fr/"
+        val defaultVideoSiteBookmark = "https://www.5movierulz.diamonds/"
         val initialUrl = selectedBrowserUrl ?: "https://www.google.com"
         var urlText by remember(initialUrl) { mutableStateOf(initialUrl) }
         var searchQuery by remember { mutableStateOf("") }
@@ -7075,6 +7083,17 @@ class MainActivity : ComponentActivity() {
             persistBookmarks(updated)
         }
 
+        LaunchedEffect(bookmarkPreferences) {
+            val saved = bookmarkPreferences.getStringSet("urls", emptySet()).orEmpty()
+            val defaultBookmarks = listOf(defaultMovieForumBookmark, defaultTamilMvHomeBookmark, defaultVideoSiteBookmark)
+            val missingBookmarks = defaultBookmarks.filterNot { it in saved }
+            if (missingBookmarks.isNotEmpty()) {
+                val updated = (saved.toList() + missingBookmarks).distinct()
+                bookmarks = updated
+                persistBookmarks(updated)
+            }
+        }
+
         BackHandler {
             val view = browserView
             if (view?.canGoBack() == true) {
@@ -7127,6 +7146,26 @@ class MainActivity : ComponentActivity() {
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text("Quick links", style = MaterialTheme.typography.titleMedium)
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { openUrl(defaultTamilMvHomeBookmark, null) },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                            ) { Text("1TamilMV", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            Button(
+                                onClick = { openUrl(defaultVideoSiteBookmark, null) },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                            ) { Text("5MovieRulz", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Card(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -7153,7 +7192,17 @@ class MainActivity : ComponentActivity() {
                                             onClick = { openUrl(bookmark, null) },
                                             modifier = Modifier.weight(1f)
                                         ) {
-                                            Text(bookmark, modifier = Modifier.fillMaxWidth())
+                                            Text(
+                                                text = when (bookmark) {
+                                                    defaultMovieForumBookmark -> "1TamilMV · Web HD, iTunes HD, BluRay"
+                                                    defaultTamilMvHomeBookmark -> "1TamilMV"
+                                                    defaultVideoSiteBookmark -> "5MovieRulz"
+                                                    else -> bookmark
+                                                },
+                                                modifier = Modifier.fillMaxWidth(),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
                                         TextButton(onClick = { deleteBookmark(bookmark) }) {
                                             Text("Delete")
