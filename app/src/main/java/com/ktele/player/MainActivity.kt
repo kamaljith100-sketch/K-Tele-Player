@@ -2261,7 +2261,10 @@ private val BLOCKED_AD_HOST_MARKERS = listOf(
     "ad-maven.com", "adf.ly", "linkvertise.com", "taboola.com", "outbrain.com",
     "revcontent.com", "mgid.com", "criteo.com", "media.net", "quantserve.com",
     "scorecardresearch.com", "sharethrough.com", "bidvertiser.com", "appier.com",
-    "googletagmanager.com", "googletagservices.com"
+    "googletagmanager.com", "googletagservices.com", "adcash.com",
+    "popunder.net", "adfoc.us", "clickadilla.com", "exosrv.com",
+    "smartadserver.com", "casalemedia.com", "rubiconproject.com", "openx.net",
+    "pubmatic.com", "adsrvr.org", "moatads.com", "adform.net"
 )
 
 private val BLOCKED_AD_PATH_MARKERS = listOf(
@@ -2370,6 +2373,18 @@ private const val AD_CLEANUP_HOOK = """
             });
         });
     }).observe(document.documentElement, { childList: true, subtree: true });
+})();
+"""
+
+private const val POPUP_BLOCKER_HOOK = """
+(function() {
+    if (window.__ktelePopupBlockerInstalled) return;
+    window.__ktelePopupBlockerInstalled = true;
+    window.open = function() { return null; };
+    document.addEventListener("click", function(event) {
+        var link = event.target.closest && event.target.closest("a[target=\"_blank\"]");
+        if (link) link.removeAttribute("target");
+    }, true);
 })();
 """
 
@@ -7283,7 +7298,7 @@ class MainActivity : ComponentActivity() {
                 factory = { viewContext ->
                     WebView(viewContext).apply {
                         settings.javaScriptEnabled = true
-                        settings.javaScriptCanOpenWindowsAutomatically = true
+                        settings.javaScriptCanOpenWindowsAutomatically = false
                         settings.setSupportMultipleWindows(false)
                         settings.domStorageEnabled = true
                         settings.databaseEnabled = true
@@ -7300,7 +7315,14 @@ class MainActivity : ComponentActivity() {
                         val cookieManager = CookieManager.getInstance()
                         cookieManager.setAcceptCookie(true)
                         cookieManager.setAcceptThirdPartyCookies(this, true)
-                        webChromeClient = WebChromeClient()
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onCreateWindow(
+                                view: WebView,
+                                isDialog: Boolean,
+                                isUserGesture: Boolean,
+                                resultMsg: android.os.Message
+                            ): Boolean = false
+                        }
                         addJavascriptInterface(object {
                             @JavascriptInterface
                             fun openTorrent(url: String) {
@@ -7365,6 +7387,7 @@ class MainActivity : ComponentActivity() {
                                 request: WebResourceRequest
                             ): Boolean {
                                 val url = request.url.toString()
+                                if (isBlockedAdRequest(url)) return true
                                 if (radioOnlyMode && !isAllowedMalayalamRadioUrl(url)) return true
                                 if (normalizeTorrentSource(url) != null) {
                                     showTorrentSource(url)
@@ -7381,6 +7404,7 @@ class MainActivity : ComponentActivity() {
                                 view: WebView,
                                 url: String
                             ): Boolean {
+                                if (isBlockedAdRequest(url)) return true
                                 if (radioOnlyMode && !isAllowedMalayalamRadioUrl(url)) return true
                                 if (normalizeTorrentSource(url) != null) {
                                     showTorrentSource(url)
@@ -7435,6 +7459,7 @@ class MainActivity : ComponentActivity() {
                             ) {
                                 urlText = url
                                 view.evaluateJavascript(TORRENT_LINK_HOOK, null)
+                                view.evaluateJavascript(POPUP_BLOCKER_HOOK, null)
                                 if (!isAutoEmbedUrl(url)) {
                                                     view.evaluateJavascript(AD_CLEANUP_HOOK, null)
                                                 }
