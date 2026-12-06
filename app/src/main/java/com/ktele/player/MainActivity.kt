@@ -589,7 +589,7 @@ private fun MusicPosterSection(
                             )
                         )
                         Text(
-                            "▶",
+                            "â¶",
                             color = Color.White,
                             fontSize = 30.sp,
                             modifier = Modifier.align(Alignment.Center)
@@ -621,7 +621,7 @@ private fun MusicPosterSection(
                                 onClick = { onMenuChange(if (menuSongKey == key) null else key) },
                                 contentPadding = PaddingValues(0.dp),
                                 modifier = Modifier.width(26.dp)
-                            ) { Text("⋮", color = Color.White, fontSize = 20.sp) }
+                            ) { Text("â®", color = Color.White, fontSize = 20.sp) }
                             DropdownMenu(
                                 expanded = menuSongKey == key,
                                 onDismissRequest = { onMenuChange(null) }
@@ -764,7 +764,7 @@ private fun MusicHomeContent(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("Speed List", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    Text("Swipe →", color = Color(0xFFB0B4C0), fontSize = 14.sp)
+                    Text("Swipe â", color = Color(0xFFB0B4C0), fontSize = 14.sp)
                 }
             }
             item(key = "speed-grid") {
@@ -891,7 +891,7 @@ private fun MusicHomeContent(
                                     contentPadding = PaddingValues(0.dp),
                                     modifier = Modifier.width(28.dp)
                                 ) {
-                                    Text("⋮", color = Color.White, fontSize = 20.sp)
+                                    Text("â®", color = Color.White, fontSize = 20.sp)
                                 }
                                 DropdownMenu(
                                     expanded = menuSongKey == key,
@@ -1161,9 +1161,9 @@ private fun parseLyrics(text: String): List<LyricLine> {
 private fun detectMusicLanguage(query: String): String? {
     val normalized = query.trim().lowercase()
     return when {
-        normalized.contains("മലയാള") || normalized.contains("malayalam") -> "malayalam"
-        normalized.contains("தமிழ்") || normalized.contains("tamil") -> "tamil"
-        normalized.contains("हिंदी") || normalized.contains("hindi") -> "hindi"
+        normalized.contains("à´®à´²à´¯à´¾à´³") || normalized.contains("malayalam") -> "malayalam"
+        normalized.contains("à®¤à®®à®¿à®´à¯") || normalized.contains("tamil") -> "tamil"
+        normalized.contains("à¤¹à¤¿à¤à¤¦à¥") || normalized.contains("hindi") -> "hindi"
         normalized.contains("english") -> "english"
         else -> null
     }
@@ -2352,7 +2352,7 @@ private const val MUSIC_BRANDING_HOOK = """
 
         var back = document.createElement('button');
         back.type = 'button';
-        back.textContent = '‹  Browse Music';
+        back.textContent = 'â¹  Browse Music';
         back.style.cssText = 'border:0;background:transparent;color:#8cf5a7;font-size:16px;padding:4px 0 18px';
         back.onclick = function() { panel.style.display = 'none'; };
         panel.appendChild(back);
@@ -2655,7 +2655,7 @@ private const val MUSIC_BRANDING_HOOK = """
         if (document.getElementById('__kteleBrandBadge') || !document.body) return;
         var badge = document.createElement('div');
         badge.id = '__kteleBrandBadge';
-        badge.innerHTML = '<span style="font-size:18px;line-height:1">✦</span><span>K Universe</span>';
+        badge.innerHTML = '<span style="font-size:18px;line-height:1">â¦</span><span>K Universe</span>';
         badge.style.cssText = 'position:fixed;top:8px;left:8px;z-index:2147483647;display:flex;align-items:center;gap:7px;padding:7px 11px;border-radius:18px;background:rgba(5,15,10,.92);color:#8cf5a7;font:700 13px sans-serif;box-shadow:0 2px 12px rgba(0,0,0,.35);pointer-events:none';
         document.body.appendChild(badge);
     }
@@ -2792,7 +2792,7 @@ private fun MediaPlayButton(
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(
-                text = "▶",
+                text = "â¶",
                 fontSize = 24.sp,
                 fontWeight = FontWeight.Bold
             )
@@ -2853,7 +2853,6 @@ class MainActivity : ComponentActivity() {
     private var radioOnlyMode by mutableStateOf(false)
     private var malayalamRadioOpen by mutableStateOf(false)
     private var iptvOpen by mutableStateOf(false)
-    private var settingsOpen by mutableStateOf(false)
     private var homeOpen by mutableStateOf(false)
     private var menuOpen by mutableStateOf(true)
     private var mediaHubOpen by mutableStateOf(false)
@@ -3641,7 +3640,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            settingsOpen -> SettingsScreen()
             iptvOpen -> IptvScreen()
             torrentSourceUrl != null -> TorrentSourceDialog()
             else -> ListScreen()
@@ -4035,7 +4033,7 @@ class MainActivity : ComponentActivity() {
                                     ) {
                                         Text(
                                             text = if (preset.id == subtitleColorId) {
-                                                "✓ ${preset.label}"
+                                                "â ${preset.label}"
                                             } else {
                                                 preset.label
                                             },
@@ -4065,7 +4063,7 @@ class MainActivity : ComponentActivity() {
                     )
                     val etaSeconds = estimatedStartSeconds
                     Text(
-                        text = etaSeconds?.let { "${it}s" } ?: "…",
+                        text = etaSeconds?.let { "${it}s" } ?: "â¦",
                         color = Color.Red,
                         style = MaterialTheme.typography.headlineMedium
                     )
@@ -4165,7 +4163,7 @@ class MainActivity : ComponentActivity() {
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Text(
-                                                text = "µ",
+                                                text = "Âµ",
                                                 color = Color.White,
                                                 fontSize = 42.sp,
                                                 fontWeight = FontWeight.Bold
@@ -4178,7 +4176,7 @@ class MainActivity : ComponentActivity() {
                                         Text(torrentSourceSize, color = Color(0xFFC0C5D7))
                                     }
                                     Text(
-                                        text = "◉",
+                                        text = "â",
                                         color = Color(0xFF00D9FF),
                                         fontSize = 30.sp
                                     )
@@ -4195,7 +4193,7 @@ class MainActivity : ComponentActivity() {
                                     CircularProgressIndicator(modifier = Modifier.size(22.dp))
                                     Spacer(modifier = Modifier.size(10.dp))
                                     Column {
-                                        Text("Finding peers and preparing video…", color = Color.White)
+                                        Text("Finding peers and preparing videoâ¦", color = Color.White)
                                         if (torrentProgress > 0) {
                                             Text("Buffered: ${torrentProgress}%", color = Color(0xFFB9C2D0))
                                         }
@@ -4237,7 +4235,7 @@ class MainActivity : ComponentActivity() {
     private suspend fun loadIptvPlaylist(sourceUrl: String) {
         val trimmedUrl = sourceUrl.trim()
         if (trimmedUrl.isEmpty()) {
-            iptvError = "Enter an M3U playlist URL in Settings"
+            iptvError = "Enter an M3U playlist URL above"
             return
         }
 
@@ -4290,11 +4288,14 @@ class MainActivity : ComponentActivity() {
             )
         }
         var selectedChannel by remember { mutableStateOf<IptvChannel?>(null) }
+        var playlistUrl by remember { mutableStateOf(iptvPlaylistUrl) }
+        val scope = rememberCoroutineScope()
 
         LaunchedEffect(Unit) {
             val savedUrl = favoritePreferences.getString("playlist_url", null)
             if (!savedUrl.isNullOrBlank()) {
                 iptvPlaylistUrl = savedUrl
+                playlistUrl = savedUrl
             }
             if (iptvChannels.isEmpty() && !iptvLoading) {
                 loadIptvPlaylist(savedUrl ?: iptvPlaylistUrl)
@@ -4342,15 +4343,41 @@ class MainActivity : ComponentActivity() {
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text("IPTV", style = MaterialTheme.typography.headlineMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = {
-                        iptvOpen = false
-                        settingsOpen = true
-                    }) {
-                        Text("Settings")
-                    }
-                    TextButton(onClick = { iptvOpen = false }) {
-                        Text("Home")
+                TextButton(onClick = { iptvOpen = false }) {
+                    Text("Home")
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(ui.cardPadding)) {
+                    Text("IPTV playlist", style = MaterialTheme.typography.titleLarge)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        "Paste another M3U playlist URL to change channels.",
+                        color = Color(0xFFB9C2D0)
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = playlistUrl,
+                        onValueChange = { playlistUrl = it },
+                        label = { Text("M3U playlist URL") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Button(
+                        onClick = {
+                            val trimmedUrl = playlistUrl.trim()
+                            iptvPlaylistUrl = trimmedUrl
+                            favoritePreferences.edit().putString("playlist_url", trimmedUrl).apply()
+                            scope.launch { loadIptvPlaylist(trimmedUrl) }
+                        },
+                        enabled = !iptvLoading,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (iptvLoading) "Loading…" else "Save & load")
                     }
                 }
             }
@@ -4408,7 +4435,7 @@ class MainActivity : ComponentActivity() {
                             if (searchQuery.trim().isNotEmpty()) {
                                 "Try another channel name or clear the search."
                             } else {
-                                "Load channels from Settings to see them here."
+                                "Add a playlist URL above to load channels."
                             },
                             color = Color(0xFFB9C2D0)
                         )
@@ -4461,7 +4488,7 @@ class MainActivity : ComponentActivity() {
             ) {
                 Text(channel.name, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 TextButton(onClick = onToggleFavorite) {
-                    Text(if (isFavorite) "★" else "☆")
+                    Text(if (isFavorite) "â" else "â")
                 }
                 Button(onClick = onPlay) {
                     Text("Play")
@@ -4564,7 +4591,7 @@ class MainActivity : ComponentActivity() {
                     loadingStationName = null
                     if (streams.isEmpty()) {
                         radioError =
-                            "${station.name} stream കണ്ടെത്താനായില്ല. വീണ്ടും Play അമർത്തൂ."
+                            "${station.name} stream à´à´£àµà´àµà´¤àµà´¤à´¾à´¨à´¾à´¯à´¿à´²àµà´². à´µàµà´£àµà´àµà´ Play à´à´®àµ¼à´¤àµà´¤àµ."
                     } else {
                         val resolvedStation = station.copy(streamUrls = streams)
                         // Keep the resolved URL list in the visible station item.
@@ -4611,7 +4638,7 @@ class MainActivity : ComponentActivity() {
                         radioError = ""
                     } else {
                         isPlaying = false
-                        radioError = "${station?.name ?: "Radio"} stream ഇപ്പോൾ ലഭ്യമല്ല. മറ്റൊരു station തിരഞ്ഞെടുക്കൂ."
+                        radioError = "${station?.name ?: "Radio"} stream à´à´ªàµà´ªàµàµ¾ à´²à´­àµà´¯à´®à´²àµà´². à´®à´±àµà´±àµà´°àµ station à´¤à´¿à´°à´àµà´àµà´àµà´àµà´àµ."
                     }
                 }
             }
@@ -4671,13 +4698,13 @@ class MainActivity : ComponentActivity() {
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    "താഴെയുള്ള ചാനലുകൾ കാണാൻ മുകളിലേക്ക് swipe ചെയ്യുക",
+                    "à´¤à´¾à´´àµà´¯àµà´³àµà´³ à´à´¾à´¨à´²àµà´àµ¾ à´à´¾à´£à´¾àµ» à´®àµà´à´³à´¿à´²àµà´àµà´àµ swipe à´àµà´¯àµà´¯àµà´",
                     color = Color(0xFF13CFF0),
                     style = MaterialTheme.typography.bodySmall
                 )
                 if (directoryLoading) {
                     Text(
-                        "കൂടുതൽ stations load ചെയ്യുന്നു…",
+                        "à´àµà´àµà´¤àµ½ stations load à´àµà´¯àµà´¯àµà´¨àµà´¨àµâ¦",
                         color = Color(0xFFB9C2D0),
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -4706,13 +4733,13 @@ class MainActivity : ComponentActivity() {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(ui.cardPadding)) {
                         Text(
-                            if (selectedStation == null) "ഒരു station തിരഞ്ഞെടുക്കൂ"
+                            if (selectedStation == null) "à´à´°àµ station à´¤à´¿à´°à´àµà´àµà´àµà´àµà´àµ"
                             else "Now playing: ${selectedStation!!.name}",
                             style = MaterialTheme.typography.titleMedium
                         )
                         Text(
-                            if (isPlaying) "● LIVE"
-                            else "Play ബട്ടൺ അമർത്തി കേൾക്കാം",
+                            if (isPlaying) "â LIVE"
+                            else "Play à´¬à´àµà´àµº à´à´®àµ¼à´¤àµà´¤à´¿ à´àµàµ¾à´àµà´à´¾à´",
                             color = if (isPlaying) Color(0xFF55E39B) else Color(0xFFB9C2D0)
                         )
                         if (radioError.isNotEmpty()) {
@@ -4727,7 +4754,7 @@ class MainActivity : ComponentActivity() {
                 item {
                     Text(
                         if (favoritesOnly) {
-                            "No favorite radio stations yet. Tap ☆ on a station to save it."
+                            "No favorite radio stations yet. Tap â on a station to save it."
                         } else {
                             "No radio stations match \"$searchQuery\"."
                         },
@@ -4809,7 +4836,7 @@ class MainActivity : ComponentActivity() {
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
                     ) {
                         Text(
-                            if (isFavorite) "★ Favorite" else "☆ Favorite",
+                            if (isFavorite) "â Favorite" else "â Favorite",
                             color = if (isFavorite) Color(0xFFFFD54F) else Color(0xFFB9C2D0)
                         )
                     }
@@ -4821,101 +4848,6 @@ class MainActivity : ComponentActivity() {
                                 isCurrent && isPlaying -> "Pause"
                                 else -> "Play"
                             }
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    @Composable
-    private fun SettingsScreen() {
-        val context = LocalContext.current
-        val ui = rememberUiMetrics()
-        val preferences = remember(context) {
-            context.getSharedPreferences("iptv_favorites", Context.MODE_PRIVATE)
-        }
-        var playlistUrl by remember { mutableStateOf(iptvPlaylistUrl) }
-        val scope = rememberCoroutineScope()
-
-        BackHandler { openMediaHub() }
-
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(ui.screenPadding)
-        ) {
-            AdaptiveLogo(Modifier.align(Alignment.CenterHorizontally))
-            Spacer(modifier = Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("Settings", style = MaterialTheme.typography.headlineMedium)
-                TextButton(onClick = { openMediaHub() }) {
-                    Text("Home")
-                }
-            }
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(ui.cardPadding)) {
-                    Text("IPTV playlist", style = MaterialTheme.typography.titleLarge)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        "Change the M3U source and load channels directly in K- Univese.",
-                        color = Color(0xFFB9C2D0)
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = playlistUrl,
-                        onValueChange = { playlistUrl = it },
-                        label = { Text("M3U playlist URL") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = {
-                                val trimmedUrl = playlistUrl.trim()
-                                iptvPlaylistUrl = trimmedUrl
-                                preferences.edit().putString("playlist_url", trimmedUrl).apply()
-                                scope.launch { loadIptvPlaylist(trimmedUrl) }
-                            },
-                            enabled = !iptvLoading,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(if (iptvLoading) "Loading…" else "Save & load")
-                        }
-                        TextButton(
-                            onClick = {
-                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE)
-                                    as? android.content.ClipboardManager
-                                clipboard?.setPrimaryClip(
-                                    android.content.ClipData.newPlainText("IPTV playlist", playlistUrl)
-                                )
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Copy link")
-                        }
-                    }
-                    if (iptvError.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Text(iptvError, color = Color(0xFFFF6B84))
-                    }
-                    if (!iptvLoading && iptvChannels.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Text(
-                            iptvChannels.size.toString() + " supported channels loaded",
-                            color = Color(0xFF13CFF0)
                         )
                     }
                 }
@@ -5096,7 +5028,6 @@ class MainActivity : ComponentActivity() {
         malayalamRadioOpen = false
         telegramLoginOpen = false
         browserOpen = false
-        settingsOpen = false
         iptvOpen = false
     }
 
@@ -5120,7 +5051,6 @@ class MainActivity : ComponentActivity() {
             "iptv" -> iptvOpen = true
             "radio" -> malayalamRadioOpen = true
             "telegram" -> telegramLoginOpen = true
-            "settings" -> settingsOpen = true
             else -> mediaHubOpen = true
         }
     }
@@ -5242,7 +5172,7 @@ class MainActivity : ComponentActivity() {
                       if (qualityFallbackIndex + 1 < qualityFallbackUrls.size) {
                           qualityFallbackIndex += 1
                           isLoadingSong = true
-                          playbackError = "Trying another audio quality…"
+                          playbackError = "Trying another audio qualityâ¦"
                           musicPlayer.setMediaItem(
                               buildMusicMediaItem(selectedSong, qualityFallbackUrls[qualityFallbackIndex])
                           )
@@ -5596,7 +5526,7 @@ class MainActivity : ComponentActivity() {
                   } else 0f
                   Column(modifier = Modifier.fillMaxSize().background(Color(0xFF0B2818))) {
                       Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                          TextButton(onClick = { musicMode = "browse" }) { Text("‹", color = Color.White, fontSize = 32.sp) }
+                          TextButton(onClick = { musicMode = "browse" }) { Text("â¹", color = Color.White, fontSize = 32.sp) }
                           AppLogo(
                               modifier = Modifier
                                   .size(42.dp)
@@ -5608,7 +5538,7 @@ class MainActivity : ComponentActivity() {
                                   onClick = { showPlayerMenu = !showPlayerMenu },
                                   contentPadding = PaddingValues(0.dp)
                               ) {
-                                  Text("⋮", color = Color.White, fontSize = 26.sp)
+                                  Text("â®", color = Color.White, fontSize = 26.sp)
                               }
                               DropdownMenu(
                                   expanded = showPlayerMenu,
@@ -5671,7 +5601,7 @@ class MainActivity : ComponentActivity() {
                                   contentPadding = PaddingValues(0.dp)
                               ) {
                                   Text(
-                                      if (likedSongItems.any { musicSongKey(it) == musicSongKey(selectedSong) }) "♥" else "♡",
+                                      if (likedSongItems.any { musicSongKey(it) == musicSongKey(selectedSong) }) "â¥" else "â¡",
                                       color = if (likedSongItems.any { musicSongKey(it) == musicSongKey(selectedSong) }) {
                                           Color(0xFFFF2045)
                                       } else {
@@ -5682,9 +5612,9 @@ class MainActivity : ComponentActivity() {
                               }
                           }
                           when {
-                              isLoadingSong -> Text("Loading audio…", color = Color(0xFFB8C7BC), fontSize = 12.sp)
+                              isLoadingSong -> Text("Loading audioâ¦", color = Color(0xFFB8C7BC), fontSize = 12.sp)
                               playbackError != null -> Text(playbackError.orEmpty(), color = Color(0xFFFFA6B2), fontSize = 12.sp)
-                              playbackDurationMs > 0L && !isPlaying -> Text("Ready — tap Play to start audio", color = Color(0xFFB8C7BC), fontSize = 12.sp)
+                              playbackDurationMs > 0L && !isPlaying -> Text("Ready â tap Play to start audio", color = Color(0xFFB8C7BC), fontSize = 12.sp)
                           }
                           Spacer(modifier = Modifier.height(18.dp))
                           Slider(
@@ -5733,7 +5663,7 @@ class MainActivity : ComponentActivity() {
                                   }
                               ) {
                                   Text(
-                                      "↝",
+                                      "â",
                                       color = if (shuffleEnabled) Color(0xFF8CF5A7) else Color.White,
                                       fontSize = 28.sp
                                   )
@@ -5741,7 +5671,7 @@ class MainActivity : ComponentActivity() {
                               TextButton(
                                   onClick = { playAdjacentSong(-1) },
                                   enabled = !isLoadingSong
-                              ) { Text("|‹", color = Color.White, fontSize = 25.sp) }
+                              ) { Text("|â¹", color = Color.White, fontSize = 25.sp) }
                               Button(
                                   onClick = { togglePlayback() },
                                   enabled = !isLoadingSong,
@@ -5749,11 +5679,11 @@ class MainActivity : ComponentActivity() {
                                   shape = RoundedCornerShape(50.dp),
                                   contentPadding = PaddingValues(0.dp),
                                   colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
-                              ) { Text(if (isPlaying) "Ⅱ" else "▶", fontSize = 27.sp) }
+                              ) { Text(if (isPlaying) "â¡" else "â¶", fontSize = 27.sp) }
                               TextButton(
                                   onClick = { playAdjacentSong(1) },
                                   enabled = !isLoadingSong
-                              ) { Text("›|", color = Color.White, fontSize = 25.sp) }
+                              ) { Text("âº|", color = Color.White, fontSize = 25.sp) }
                               TextButton(
                                   onClick = {
                                       repeatMode = when (repeatMode) {
@@ -5768,7 +5698,7 @@ class MainActivity : ComponentActivity() {
                                   }
                               ) {
                                   Text(
-                                      if (repeatMode == Player.REPEAT_MODE_ONE) "1↻" else "⊖",
+                                      if (repeatMode == Player.REPEAT_MODE_ONE) "1â»" else "â",
                                       color = if (repeatMode == Player.REPEAT_MODE_OFF) Color.White else Color(0xFF8CF5A7),
                                       fontSize = 26.sp
                                   )
@@ -5810,7 +5740,7 @@ class MainActivity : ComponentActivity() {
                                       fontWeight = FontWeight.Bold,
                                       letterSpacing = 1.sp
                                   )
-                                  Text(if (lyricsVisible) "⌃" else "⌄", color = Color.White, fontSize = 24.sp)
+                                  Text(if (lyricsVisible) "â" else "â", color = Color.White, fontSize = 24.sp)
                               }
                           }
                           if (lyricsVisible) {
@@ -5858,9 +5788,9 @@ class MainActivity : ComponentActivity() {
                           }
                       }
                       Row(modifier = Modifier.fillMaxWidth().background(Color(0xFF123A23)).padding(vertical = 5.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                          TextButton(onClick = { musicWebView?.stopLoading(); musicMode = "browse" }) { Text("⌕  Browse", color = Color(0xFF8CF5A7), fontSize = 12.sp) }
-                          TextButton(onClick = { libraryTab = "liked"; musicMode = "library" }) { Text("♥  Library", color = Color(0xFFBDBDBD), fontSize = 12.sp) }
-                          TextButton(onClick = { closeMusicBrowser() }) { Text("‹  Media", color = Color(0xFFBDBDBD), fontSize = 12.sp) }
+                          TextButton(onClick = { musicWebView?.stopLoading(); musicMode = "browse" }) { Text("â  Browse", color = Color(0xFF8CF5A7), fontSize = 12.sp) }
+                          TextButton(onClick = { libraryTab = "liked"; musicMode = "library" }) { Text("â¥  Library", color = Color(0xFFBDBDBD), fontSize = 12.sp) }
+                          TextButton(onClick = { closeMusicBrowser() }) { Text("â¹  Media", color = Color(0xFFBDBDBD), fontSize = 12.sp) }
                       }
                   }
               }
@@ -5876,7 +5806,7 @@ class MainActivity : ComponentActivity() {
                           verticalAlignment = Alignment.CenterVertically
                       ) {
                           TextButton(onClick = { musicMode = "browse" }) {
-                              Text("‹", color = Color.White, fontSize = 30.sp)
+                              Text("â¹", color = Color.White, fontSize = 30.sp)
                           }
                           Text(
                               "Music Library",
@@ -5900,7 +5830,7 @@ class MainActivity : ComponentActivity() {
                                   RoundedCornerShape(16.dp)
                               )
                           ) {
-                              Text("♥ Liked Songs", color = Color(0xFF8CF5A7), fontSize = 12.sp)
+                              Text("â¥ Liked Songs", color = Color(0xFF8CF5A7), fontSize = 12.sp)
                           }
                           TextButton(
                               onClick = { libraryTab = "downloads" },
@@ -5910,7 +5840,7 @@ class MainActivity : ComponentActivity() {
                                   RoundedCornerShape(16.dp)
                               )
                           ) {
-                              Text("↓ Downloads", color = Color(0xFF8CF5A7), fontSize = 12.sp)
+                              Text("â Downloads", color = Color(0xFF8CF5A7), fontSize = 12.sp)
                           }
                       }
                       if (librarySongs.isEmpty()) {
@@ -5920,9 +5850,9 @@ class MainActivity : ComponentActivity() {
                           ) {
                               Text(
                                   if (libraryTab == "liked") {
-                                      "No liked songs yet. Use ♥ or the ⋮ menu while playing."
+                                      "No liked songs yet. Use â¥ or the â® menu while playing."
                                   } else {
-                                      "No downloaded songs yet. Use the ⋮ menu while playing."
+                                      "No downloaded songs yet. Use the â® menu while playing."
                                   },
                                   color = Color(0xFFB4D6B8),
                                   modifier = Modifier.padding(24.dp)
@@ -5960,7 +5890,7 @@ class MainActivity : ComponentActivity() {
                                           Text(song.title, color = Color.White, fontSize = 15.sp, maxLines = 1)
                                           Text(song.artist, color = Color(0xFFB4D6B8), fontSize = 12.sp, maxLines = 1)
                                       }
-                                      Text("▶", color = Color(0xFF50E879), fontSize = 18.sp)
+                                      Text("â¶", color = Color(0xFF50E879), fontSize = 18.sp)
                                   }
                               }
                           }
@@ -5973,10 +5903,10 @@ class MainActivity : ComponentActivity() {
                           horizontalArrangement = Arrangement.SpaceEvenly
                       ) {
                           TextButton(onClick = { musicMode = "browse" }) {
-                              Text("⌕  Browse", color = Color(0xFF8CF5A7), fontSize = 12.sp)
+                              Text("â  Browse", color = Color(0xFF8CF5A7), fontSize = 12.sp)
                           }
                           TextButton(onClick = { closeMusicBrowser() }) {
-                              Text("‹  Media", color = Color(0xFFBDBDBD), fontSize = 12.sp)
+                              Text("â¹  Media", color = Color(0xFFBDBDBD), fontSize = 12.sp)
                           }
                       }
                   }
@@ -5985,7 +5915,7 @@ class MainActivity : ComponentActivity() {
               "browse" -> {
                   Column(modifier = Modifier.fillMaxSize().background(Color(0xFF080808))) {
                       Row(modifier = Modifier.fillMaxWidth().background(Color(0xFF101010)).padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                          TextButton(onClick = { closeMusicBrowser() }) { Text("‹", color = Color.White, fontSize = 30.sp) }
+                          TextButton(onClick = { closeMusicBrowser() }) { Text("â¹", color = Color.White, fontSize = 30.sp) }
                           AppLogo(modifier = Modifier.size(32.dp))
                           Text("Browse Music", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).padding(start = 10.dp))
                            TextButton(onClick = { musicTab = "search" }) {
@@ -6007,7 +5937,7 @@ class MainActivity : ComponentActivity() {
                                    browseSearchMessage = null
                                }
                            },
-                           placeholder = { Text("മലയാള ഗാനങ്ങൾ ഇവിടെ ചർച്ച ചെയ്യുക") },
+                           placeholder = { Text("à´®à´²à´¯à´¾à´³ à´à´¾à´¨à´àµà´àµ¾ à´à´µà´¿à´àµ à´àµ¼à´àµà´ à´àµà´¯àµà´¯àµà´") },
                            singleLine = true,
                            modifier = Modifier
                                .fillMaxWidth()
@@ -6135,7 +6065,7 @@ class MainActivity : ComponentActivity() {
                                                     song.description ?: buildString {
                                                         append(song.resultType.uppercase())
                                                         song.language?.takeIf { it.isNotBlank() }?.let {
-                                                            append(" · ")
+                                                            append(" Â· ")
                                                             append(it.uppercase())
                                                         }
                                                     },
@@ -6144,7 +6074,7 @@ class MainActivity : ComponentActivity() {
                                                     maxLines = 1
                                                 )
                                            }
-                                           Text(if (song.resultType == "song") "▶" else "•", color = Color(0xFF50E879), fontSize = 18.sp)
+                                           Text(if (song.resultType == "song") "â¶" else "â¢", color = Color(0xFF50E879), fontSize = 18.sp)
                                        }
                                    }
                                }
@@ -6254,11 +6184,11 @@ class MainActivity : ComponentActivity() {
                            )
                        }
                       Row(modifier = Modifier.fillMaxWidth().background(Color(0xFF123A23)).padding(vertical = 5.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                         TextButton(onClick = { musicTab = "home" }) { Text("⌂  Home", color = if (musicTab == "home") Color.White else Color(0xFF8CF5A7), fontSize = 12.sp) }
-                         TextButton(onClick = { musicTab = "search" }) { Text("⌕  Search", color = if (musicTab == "search") Color.White else Color(0xFF8CF5A7), fontSize = 12.sp) }
-                         TextButton(onClick = { musicTab = "artists" }) { Text("♬  Artists", color = if (musicTab == "artists") Color.White else Color(0xFF8CF5A7), fontSize = 12.sp) }
-                         TextButton(onClick = { libraryTab = "liked"; musicMode = "library" }) { Text("♥  Library", color = Color(0xFF8CF5A7), fontSize = 12.sp) }
-                          TextButton(onClick = { closeMusicBrowser() }) { Text("‹  Media", color = Color(0xFFBDBDBD), fontSize = 12.sp) }
+                         TextButton(onClick = { musicTab = "home" }) { Text("â  Home", color = if (musicTab == "home") Color.White else Color(0xFF8CF5A7), fontSize = 12.sp) }
+                         TextButton(onClick = { musicTab = "search" }) { Text("â  Search", color = if (musicTab == "search") Color.White else Color(0xFF8CF5A7), fontSize = 12.sp) }
+                         TextButton(onClick = { musicTab = "artists" }) { Text("â¬  Artists", color = if (musicTab == "artists") Color.White else Color(0xFF8CF5A7), fontSize = 12.sp) }
+                         TextButton(onClick = { libraryTab = "liked"; musicMode = "library" }) { Text("â¥  Library", color = Color(0xFF8CF5A7), fontSize = 12.sp) }
+                          TextButton(onClick = { closeMusicBrowser() }) { Text("â¹  Media", color = Color(0xFFBDBDBD), fontSize = 12.sp) }
                       }
                   }
               }
@@ -6413,7 +6343,7 @@ class MainActivity : ComponentActivity() {
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Text(
-                    text = "ടെലിഗ്രാം വീഡിയോസ് കാണുന്നതിനായി ലോഗിൻ ചെയ്യുക",
+                    text = "à´àµà´²à´¿à´àµà´°à´¾à´ à´µàµà´¡à´¿à´¯àµà´¸àµ à´à´¾à´£àµà´¨àµà´¨à´¤à´¿à´¨à´¾à´¯à´¿ à´²àµà´à´¿àµ» à´àµà´¯àµà´¯àµà´",
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color(0xFFB9C2D0)
                 )
@@ -6467,16 +6397,11 @@ class MainActivity : ComponentActivity() {
                         color = Color(0xFFB9C2D0)
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = { openMediaDestination("settings") }) {
-                        Text("Settings")
-                    }
-                    TextButton(onClick = {
-                        mediaHubOpen = false
-                        menuOpen = true
-                    }) {
-                        Text("Back")
-                    }
+                TextButton(onClick = {
+                    mediaHubOpen = false
+                    menuOpen = true
+                }) {
+                    Text("Back")
                 }
             }
 
@@ -6547,7 +6472,7 @@ class MainActivity : ComponentActivity() {
                     Text("Malayalam Radio", style = MaterialTheme.typography.titleLarge)
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        "പേര്, ചിത്രം, Play/Pause ബട്ടൺ എന്നിവയോടെ മലയാളം റേഡിയോ കേൾക്കാം.",
+                        "à´ªàµà´°àµ, à´à´¿à´¤àµà´°à´, Play/Pause à´¬à´àµà´àµº à´à´¨àµà´¨à´¿à´µà´¯àµà´àµ à´®à´²à´¯à´¾à´³à´ à´±àµà´¡à´¿à´¯àµ à´àµàµ¾à´àµà´à´¾à´.",
                         color = Color(0xFFB9C2D0)
                     )
                     Spacer(modifier = Modifier.height(14.dp))
@@ -6873,7 +6798,7 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("🔖  Bookmarks", style = MaterialTheme.typography.titleMedium)
+                                Text("ð  Bookmarks", style = MaterialTheme.typography.titleMedium)
                                 Spacer(modifier = Modifier.weight(1f))
                                 Text(bookmarks.size.toString(), color = Color(0xFF13CFF0))
                             }
