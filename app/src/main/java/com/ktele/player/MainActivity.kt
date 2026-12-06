@@ -1892,8 +1892,8 @@ data class VideoItem(
 // Keep player startup and rebuffer thresholds explicit.
 private const val VIDEO_MIN_BUFFER_MS = 20_000
 private const val VIDEO_MAX_BUFFER_MS = 40_000
-private const val VIDEO_START_BUFFER_MS = 500
-private const val VIDEO_REBUFFER_BUFFER_MS = 1_000
+private const val VIDEO_START_BUFFER_MS = 1_000
+private const val VIDEO_REBUFFER_BUFFER_MS = 2_500
 private const val TORRENT_MIN_BUFFER_MS = 30_000
 private const val TORRENT_MAX_BUFFER_MS = 60_000
 private const val TORRENT_START_BUFFER_MS = 1_500
@@ -3370,7 +3370,10 @@ class MainActivity : ComponentActivity() {
                 title,
                 "$minutes min  |  $mb MB",
                 file.id,
-                bytes
+                bytes,
+                localPath = file.local.path.takeIf {
+                    file.local.isDownloadingCompleted && it.isNotBlank() && File(it).isFile
+                }
             )
         }
 
@@ -3416,7 +3419,10 @@ class MainActivity : ComponentActivity() {
                 title,
                 "file  |  $mb MB",
                 file.id,
-                bytes
+                bytes,
+                localPath = file.local.path.takeIf {
+                    file.local.isDownloadingCompleted && it.isNotBlank() && File(it).isFile
+                }
             )
         }
 
@@ -3789,6 +3795,7 @@ class MainActivity : ComponentActivity() {
                 .setExtensionRendererMode(
                     DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
                 )
+                .setEnableDecoderFallback(true)
 
             val exo = ExoPlayer.Builder(context, renderersFactory)
                 .setLoadControl(loadControl)
@@ -3947,7 +3954,7 @@ class MainActivity : ComponentActivity() {
             onDispose {
                 runCatching { mediaNotificationController.detach(player) }
                 player.release()
-                if (item.localPath != null && !torrentDownloadMode) {
+                if (item.torrent != null && !torrentDownloadMode) {
                     stopTorrent()
                 }
             }
