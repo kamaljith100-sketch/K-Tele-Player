@@ -7434,7 +7434,7 @@ class MainActivity : ComponentActivity() {
                                 val url = request.url.toString()
                                 if (isBlockedAdRequest(url) || isSuspiciousAdLandingUrl(url)) return true
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
-                                    request.isForMainFrame && !request.hasGesture &&
+                                    request.isForMainFrame && !request.hasGesture() &&
                                     isCrossSiteMainFrameNavigation(currentPageUrl, url)
                                 ) return true
                                 if (radioOnlyMode && !isAllowedMalayalamRadioUrl(url)) return true
