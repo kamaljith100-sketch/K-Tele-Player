@@ -1408,14 +1408,6 @@ private fun malayalamRadioFavoriteKey(station: MalayalamRadioStation): String =
 
 private val malayalamRadioStations = listOf(
     MalayalamRadioStation(
-        name = "Mirchi Kochi",
-        frequency = "98.3 FM",
-        imageUrl = "https://radiosindia.com/images/radiomirchi.jpg",
-        streamUrls = emptyList(),
-        pageUrl = "https://radiosindia.com/radiomirchimalayalam.html",
-        allowStreamDiscovery = false
-    ),
-    MalayalamRadioStation(
         name = "Club FM",
         frequency = "94.3 FM",
         imageUrl = "https://radiosindia.com/images/clubfm.jpg",
@@ -4678,12 +4670,14 @@ class MainActivity : ComponentActivity() {
 
         val normalizedSearchQuery = searchQuery.trim().lowercase()
         val visibleStations = stations.filter { station ->
+            val isMirchiKochi = station.name.equals("Mirchi Kochi", ignoreCase = true) ||
+                station.pageUrl?.contains("radiomirchimalayalam.html", ignoreCase = true) == true
             val searchableText = "${station.name} ${station.frequency}".lowercase()
             val matchesSearch = normalizedSearchQuery.isEmpty() ||
                 searchableText.contains(normalizedSearchQuery)
             val matchesFavorites = !favoritesOnly ||
                 favoriteKeys.contains(malayalamRadioFavoriteKey(station))
-            matchesSearch && matchesFavorites
+            !isMirchiKochi && matchesSearch && matchesFavorites
         }
 
         LaunchedEffect(radioCategory) {
