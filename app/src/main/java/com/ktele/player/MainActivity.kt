@@ -1323,6 +1323,7 @@ private fun formatMusicTime(milliseconds: Long): String {
 }
 
 private const val MALAYALAM_RADIO_URL = "https://radiosindia.com/malayalamradio.html"
+private const val TAMIL_RADIO_URL = "https://radiosindia.com/tamilfm.html"
 private const val MUSIC_SITE_URL = "https://listenfree.in/"
 
 private val MALAYALAM_RADIO_STREAM_EXTENSIONS = listOf(
@@ -1358,6 +1359,14 @@ private fun isMalayalamRadioStationPageUrl(rawUrl: String): Boolean {
     val pageName = uri.lastPathSegment?.lowercase().orEmpty()
     if (pageName.isBlank() || pageName == "index.html" || pageName == "malayalamradio.html") return false
     return malayalamRadioNonStationMarkers.none { marker -> pageName.contains(marker) }
+}
+
+private fun isTamilRadioStationPageUrl(rawUrl: String): Boolean {
+    val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return false
+    if (!isMalayalamRadioPageUrl(rawUrl)) return false
+
+    val pageName = uri.lastPathSegment?.lowercase().orEmpty()
+    return pageName.isNotBlank() && pageName !in setOf("index.html", "tamilradios.html")
 }
 
 private fun isMalayalamRadioStreamUrl(rawUrl: String): Boolean {
@@ -1403,7 +1412,8 @@ private data class MalayalamRadioStation(
     val frequency: String,
     val imageUrl: String,
     val streamUrls: List<String>,
-    val pageUrl: String? = null
+    val pageUrl: String? = null,
+    val allowStreamDiscovery: Boolean = true
 )
 
 private fun malayalamRadioFavoriteKey(station: MalayalamRadioStation): String =
@@ -1434,10 +1444,7 @@ private val malayalamRadioStations = listOf(
         name = "Radio Mango",
         frequency = "91.9 FM",
         imageUrl = "https://radiosindia.com/images/radiomango.jpg",
-        streamUrls = listOf(
-            "https://stream.radiomango.fm/live",
-            "https://radiomangoalive1-a.akamaihd.net/9268677ef77949a9b21d33239a55eadd/ap-southeast-1/6034685947001/playlist.m3u8"
-        ),
+        streamUrls = listOf("https://stream.radiomango.fm/live"),
         pageUrl = "https://radiosindia.com/radiomango.html"
     ),
     MalayalamRadioStation(
@@ -1451,8 +1458,80 @@ private val malayalamRadioStations = listOf(
         name = "Radio Suno",
         frequency = "91.7 FM",
         imageUrl = "https://radiosindia.com/images/radiosuno.jpg",
-        streamUrls = listOf("https://playerservices.streamtheworld.com/api/livestream-redirect/SUNO917_SC"),
-        pageUrl = "https://radiosindia.com/radiosunomalayalam.html"
+        streamUrls = emptyList(),
+        pageUrl = "https://radiosindia.com/radiosunomalayalam.html",
+        allowStreamDiscovery = false
+    )
+)
+
+private val tamilRadioStations = listOf(
+    MalayalamRadioStation(
+        name = "Mirchi FM (Tamil)",
+        frequency = "Online radio",
+        imageUrl = "https://radiosindia.com/images/radiomirchi.jpg",
+        streamUrls = listOf("https://listen.openstream.co/4543/audio"),
+        pageUrl = "https://radiosindia.com/radiomirchitamil.html"
+    ),
+    MalayalamRadioStation(
+        name = "FM Rainbow",
+        frequency = "Online radio",
+        imageUrl = "https://radiosindia.com/images/fmrainbowchennai.jpg",
+        streamUrls = listOf("https://radio.wavespb.com/live/b20ff2fc0bb34b3d/b20ff2fc0bb34b3d.m3u8"),
+        pageUrl = "https://radiosindia.com/fmrainbowtamil.html"
+    ),
+    MalayalamRadioStation(
+        name = "Kodai FM",
+        frequency = "Online radio",
+        imageUrl = "https://radiosindia.com/images/kodaifm.jpg",
+        streamUrls = listOf(
+            "https://air.pc.cdn.bitgravity.com/air/live/pbaudio051/playlist.m3u8",
+            "https://radio.wavespb.com/live/eef8fc0421c2cc48/eef8fc0421c2cc48.m3u8"
+        ),
+        pageUrl = "https://radiosindia.com/kodaifm.html"
+    ),
+    MalayalamRadioStation(
+        name = "Minnal FM",
+        frequency = "Online radio",
+        imageUrl = "https://radiosindia.com/images/minnalfm.jpg",
+        streamUrls = listOf("https://playerservices.streamtheworld.com/api/livestream-redirect/MINNAL_FMAAC.aac"),
+        pageUrl = "https://radiosindia.com/minnalfm.html"
+    ),
+    MalayalamRadioStation(
+        name = "Hello FM",
+        frequency = "Online radio",
+        imageUrl = "https://radiosindia.com/images/hellofm.jpg",
+        streamUrls = listOf("https://listen.openstream.co/4428/audio"),
+        pageUrl = "https://radiosindia.com/hellofm.html"
+    ),
+    MalayalamRadioStation(
+        name = "Tamil Sun FM",
+        frequency = "Online radio",
+        imageUrl = "https://radiosindia.com/images/tamilsunfm.jpg",
+        streamUrls = emptyList(),
+        pageUrl = "https://radiosindia.com/tamilsunfm.html",
+        allowStreamDiscovery = false
+    ),
+    MalayalamRadioStation(
+        name = "Tamil FM 89.4",
+        frequency = "Online radio",
+        imageUrl = "https://radiosindia.com/images/tamilfm.jpg",
+        streamUrls = listOf("https://centova.aarenworld.com/proxy/894tamilfm/stream"),
+        pageUrl = "https://radiosindia.com/tamilfm.html"
+    ),
+    MalayalamRadioStation(
+        name = "Shakthi FM",
+        frequency = "Online radio",
+        imageUrl = "https://radiosindia.com/images/shakthifm.jpg",
+        streamUrls = listOf("https://mbc.thestreamtech.com:8086/index.html"),
+        pageUrl = "https://radiosindia.com/shakthifm.html"
+    ),
+    MalayalamRadioStation(
+        name = "Radio Gilli",
+        frequency = "Online radio",
+        imageUrl = "https://radiosindia.com/images/radiogilli1.jpg",
+        streamUrls = emptyList(),
+        pageUrl = "https://radiosindia.com/radiogilli.html",
+        allowStreamDiscovery = false
     )
 )
 
@@ -1529,6 +1608,15 @@ private fun isDirectMalayalamRadioStreamUrl(rawUrl: String): Boolean {
         ".gif", ".webp", ".svg", ".woff", ".woff2", ".ttf", ".ico"
     )
     return webAssetExtensions.none { path.endsWith(it) }
+}
+
+private fun isKnownInvalidRadioStreamUrl(pageUrl: String, streamUrl: String): Boolean {
+    val page = Uri.parse(pageUrl).lastPathSegment?.lowercase().orEmpty()
+    val stream = streamUrl.lowercase()
+    return stream.contains("radio.tamilfmradios.com") ||
+        stream.contains("eu10.fastcast4u.com/clubfmuae") ||
+        (page == "radiosunomalayalam.html" && stream.contains("suno917_sc")) ||
+        (page == "radiomango.html" && stream.contains("radiomangoalive1-a.akamaihd.net"))
 }
 
 private fun directoryMalayalamRadioStation(
@@ -1713,42 +1801,44 @@ private suspend fun loadMalayalamRadioStationStreams(
         val html = connection.inputStream.bufferedReader().use { it.readText() }
         val candidates = mutableListOf<String>()
 
-        // RadiosIndia uses Playerjs and stores several fallback streams in one
-        // value separated by "or". Keep each URL separate so ExoPlayer can try
-        // the next stream when the first provider is offline.
-        val directValuePattern = Regex(
-            """(?:file|contentUrl|urlTemplate|streamUrl|source|src)\s*["']?\s*[:=]\s*["']((?:\\.|[^"'])+)["']""",
+        // Prefer the station's explicit structured-data stream. Some directory
+        // pages include unrelated fallback players in their JavaScript config.
+        val contentUrlPattern = Regex(
+            """["']contentUrl["']\s*:\s*["']((?:\\.|[^"'])+)["']""",
             RegexOption.IGNORE_CASE
         )
-        directValuePattern.findAll(html).forEach { match ->
-            candidates += splitMalayalamRadioStreamCandidates(match.groupValues[1])
-        }
-
-        val mediaSourcePattern = Regex(
-            """<(?:audio|source)\b[^>]*(?:src|data-src)\s*=\s*["']([^"']+)["']""",
-            RegexOption.IGNORE_CASE
-        )
-        mediaSourcePattern.findAll(html).forEach { match ->
-            candidates += splitMalayalamRadioStreamCandidates(
-                resolveMalayalamRadioUrl(match.groupValues[1])
-            )
-        }
-
-        // Also support pages that expose a stream as a plain absolute URL.
-        val absoluteUrlPattern = Regex("""https?:\\?/\\?/[^\s"'<>]+""", RegexOption.IGNORE_CASE)
-        candidates += absoluteUrlPattern
-            .findAll(html)
-            .map {
-                it.value
-                    .replace("\\/", "/")
-                    .trimEnd('.', ',', ';', ')', ']', '}')
-            }
-            .filter(::isMalayalamRadioStreamUrl)
+        val structuredStreams = contentUrlPattern.findAll(html)
+            .flatMap { splitMalayalamRadioStreamCandidates(it.groupValues[1]).asSequence() }
             .toList()
+
+        if (structuredStreams.isNotEmpty()) {
+            candidates += structuredStreams
+        } else {
+            // Use the station's Playerjs file value only; arbitrary absolute URLs
+            // in the page may belong to an ad or another station's player.
+            val playerFilePattern = Regex(
+                """new\s+Playerjs\s*\(\s*\{[\s\S]{0,2000}?file\s*:\s*["']((?:\\.|[^"'])+)["']""",
+                RegexOption.IGNORE_CASE
+            )
+            playerFilePattern.findAll(html).forEach { match ->
+                candidates += splitMalayalamRadioStreamCandidates(match.groupValues[1])
+            }
+
+            val mediaSourcePattern = Regex(
+                """<(?:audio|source)\b[^>]*(?:src|data-src)\s*=\s*["']([^"']+)["']""",
+                RegexOption.IGNORE_CASE
+            )
+            mediaSourcePattern.findAll(html).forEach { match ->
+                candidates += splitMalayalamRadioStreamCandidates(
+                    resolveMalayalamRadioUrl(match.groupValues[1])
+                )
+            }
+        }
 
         candidates
             .asSequence()
             .filter(::isDirectMalayalamRadioStreamUrl)
+            .filterNot { isKnownInvalidRadioStreamUrl(pageUrl, it) }
             .distinct()
             .take(5)
             .toList()
@@ -4476,6 +4566,7 @@ class MainActivity : ComponentActivity() {
     private fun MalayalamRadioScreen() {
         val context = LocalContext.current
         val ui = rememberUiMetrics()
+        var radioCategory by remember { mutableStateOf("Malayalam") }
         var stations by remember { mutableStateOf(malayalamRadioStations) }
         var directoryLoading by remember { mutableStateOf(true) }
         var selectedStation by remember { mutableStateOf<MalayalamRadioStation?>(null) }
@@ -4522,14 +4613,18 @@ class MainActivity : ComponentActivity() {
             matchesSearch && matchesFavorites
         }
 
-        LaunchedEffect(Unit) {
-            // Use the curated Malayalam catalog only. Scraping the directory at runtime
-            // can pair malformed HTML cards with the wrong station artwork.
-            stations = (malayalamRadioStations + malayalamRadioDirectoryFallback)
-                .filter { station ->
+        LaunchedEffect(radioCategory) {
+            directoryLoading = true
+            val catalog = if (radioCategory == "Tamil") {
+                tamilRadioStations.filter { station ->
+                    station.pageUrl?.let(::isTamilRadioStationPageUrl) ?: false
+                }
+            } else {
+                (malayalamRadioStations + malayalamRadioDirectoryFallback).filter { station ->
                     station.pageUrl?.let(::isMalayalamRadioStationPageUrl) ?: false
                 }
-                .distinctBy { it.pageUrl ?: it.name }
+            }
+            stations = catalog.distinctBy { it.pageUrl ?: it.name }
             directoryLoading = false
         }
 
@@ -4557,6 +4652,10 @@ class MainActivity : ComponentActivity() {
 
         fun startStation(station: MalayalamRadioStation) {
             if (station.streamUrls.isEmpty()) {
+                if (!station.allowStreamDiscovery) {
+                    radioError = "${station.name}: പരിശോധിച്ച direct play link ലഭ്യമല്ല; Open station വഴി page തുറക്കാം."
+                    return
+                }
                 if (loadingStationName == station.name) return
                 val pageUrl = station.pageUrl ?: return
                 loadingStationName = station.name
@@ -4594,6 +4693,19 @@ class MainActivity : ComponentActivity() {
                 return
             }
             playStation(station)
+        }
+
+        fun selectRadioCategory(category: String) {
+            if (radioCategory == category) return
+            player.stop()
+            selectedStation = null
+            streamIndex = 0
+            isPlaying = false
+            radioError = ""
+            loadingStationName = null
+            searchQuery = ""
+            favoritesOnly = false
+            radioCategory = category
         }
 
         DisposableEffect(player) {
@@ -4655,13 +4767,16 @@ class MainActivity : ComponentActivity() {
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column {
-                        Text("Malayalam Radio", style = MaterialTheme.typography.headlineMedium)
-                        Text("Malayalam FM radio stations online", color = Color(0xFFB9C2D0))
+                        Text("$radioCategory Radio", style = MaterialTheme.typography.headlineMedium)
+                        Text("$radioCategory radio stations online", color = Color(0xFFB9C2D0))
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                         TextButton(
                             onClick = {
-                                openInAppBrowser(MALAYALAM_RADIO_URL, radioOnly = true)
+                                openInAppBrowser(
+                                    if (radioCategory == "Tamil") TAMIL_RADIO_URL else MALAYALAM_RADIO_URL,
+                                    radioOnly = true
+                                )
                             }
                         ) {
                             Text("More")
@@ -4683,6 +4798,25 @@ class MainActivity : ComponentActivity() {
                         color = Color(0xFFB9C2D0),
                         style = MaterialTheme.typography.bodySmall
                     )
+                }
+            }
+
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("Malayalam", "Tamil").forEach { category ->
+                        if (radioCategory == category) {
+                            Button(onClick = { selectRadioCategory(category) }) {
+                                Text(category)
+                            }
+                        } else {
+                            TextButton(onClick = { selectRadioCategory(category) }) {
+                                Text(category)
+                            }
+                        }
+                    }
                 }
             }
 
@@ -4789,6 +4923,9 @@ class MainActivity : ComponentActivity() {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(station.name, style = MaterialTheme.typography.titleMedium)
                         Text(station.frequency, color = Color(0xFFB9C2D0))
+                        if (station.streamUrls.isEmpty() && !station.allowStreamDiscovery) {
+                            Text("Direct play link not verified", color = Color(0xFFFFC857), style = MaterialTheme.typography.bodySmall)
+                        }
                         if (isCurrent && isPlaying) {
                             Text("Playing now", color = Color(0xFF55E39B), style = MaterialTheme.typography.bodySmall)
                         }
@@ -4815,11 +4952,14 @@ class MainActivity : ComponentActivity() {
                             color = if (isFavorite) Color(0xFFFFD54F) else Color(0xFFB9C2D0)
                         )
                     }
-                    Button(onClick = onPlayPause) {
+                    Button(
+                        onClick = onPlayPause,
+                        enabled = station.streamUrls.isNotEmpty() || station.allowStreamDiscovery
+                    ) {
                         Text(
                             when {
                                 isLoading -> "Loading"
-                                station.streamUrls.isEmpty() -> "Play"
+                                station.streamUrls.isEmpty() && !station.allowStreamDiscovery -> "Unavailable"
                                 isCurrent && isPlaying -> "Pause"
                                 else -> "Play"
                             }
