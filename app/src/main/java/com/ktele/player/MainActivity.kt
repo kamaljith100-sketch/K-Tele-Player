@@ -6967,6 +6967,7 @@ class MainActivity : ComponentActivity() {
             browserContext.getSharedPreferences("browser_bookmarks", Context.MODE_PRIVATE)
         }
         val defaultMovieForumBookmark = "https://www.1tamilmv.fr/index.php?/forums/forum/36-web-hd-itunes-hd-bluray/"
+        val defaultVideoSiteBookmark = "https://www.5movierulz.diamonds/"
         val initialUrl = selectedBrowserUrl ?: "https://www.google.com"
         var urlText by remember(initialUrl) { mutableStateOf(initialUrl) }
         var searchQuery by remember { mutableStateOf("") }
@@ -7083,8 +7084,10 @@ class MainActivity : ComponentActivity() {
 
         LaunchedEffect(bookmarkPreferences) {
             val saved = bookmarkPreferences.getStringSet("urls", emptySet()).orEmpty()
-            if (defaultMovieForumBookmark !in saved) {
-                val updated = (saved.toList() + defaultMovieForumBookmark).distinct()
+            val defaultBookmarks = listOf(defaultMovieForumBookmark, defaultVideoSiteBookmark)
+            val missingBookmarks = defaultBookmarks.filterNot { it in saved }
+            if (missingBookmarks.isNotEmpty()) {
+                val updated = (saved.toList() + missingBookmarks).distinct()
                 bookmarks = updated
                 persistBookmarks(updated)
             }
@@ -7169,7 +7172,11 @@ class MainActivity : ComponentActivity() {
                                             modifier = Modifier.weight(1f)
                                         ) {
                                             Text(
-                                                text = if (bookmark == defaultMovieForumBookmark) "1TamilMV · Web HD, iTunes HD, BluRay" else bookmark,
+                                                text = when (bookmark) {
+                                                    defaultMovieForumBookmark -> "1TamilMV · Web HD, iTunes HD, BluRay"
+                                                    defaultVideoSiteBookmark -> "5MovieRulz"
+                                                    else -> bookmark
+                                                },
                                                 modifier = Modifier.fillMaxWidth(),
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
