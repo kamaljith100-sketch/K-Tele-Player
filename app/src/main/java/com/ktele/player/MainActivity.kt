@@ -1324,6 +1324,7 @@ private fun formatMusicTime(milliseconds: Long): String {
 
 private const val MALAYALAM_RADIO_URL = "https://radiosindia.com/malayalamradio.html"
 private const val TAMIL_RADIO_URL = "https://radiosindia.com/tamilfm.html"
+private const val TORRENT_MOVIES_URL = "http://127.0.0.1:8765/"
 private const val MUSIC_SITE_URL = "https://listenfree.in/"
 
 private val MALAYALAM_RADIO_STREAM_EXTENSIONS = listOf(
@@ -1392,15 +1393,6 @@ data class IptvChannel(
     val streamUrl: String,
     val userAgent: String? = null,
     val referrer: String? = null
-)
-
-private data class OttMovieSource(
-    val name: String,
-    val url: String
-)
-
-private val ottMovieSources = listOf(
-    OttMovieSource("K Universe", "http://127.0.0.1:8765/")
 )
 
 private data class MalayalamRadioStation(
@@ -6677,34 +6669,24 @@ class MainActivity : ComponentActivity() {
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { openInAppBrowser(TORRENT_MOVIES_URL) }
+            ) {
                 Column(modifier = Modifier.padding(ui.cardPadding)) {
-                    Text("OTT Movies", style = MaterialTheme.typography.titleLarge)
+                    Text("Torrent Live Movies & Series", style = MaterialTheme.typography.titleLarge)
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        "Open the K Universe server inside the app.",
+                        "Open the movie and series website inside the app.",
                         color = Color(0xFFB9C2D0)
                     )
                     Spacer(modifier = Modifier.height(14.dp))
-                    ottMovieSources.forEach { source ->
-                        Button(
-                            onClick = { openInAppBrowser(source.url) },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.ktele_player_logo),
-                                    contentDescription = source.name,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(source.name)
-                            }
-                        }
+                    Button(
+                        onClick = { openInAppBrowser(TORRENT_MOVIES_URL) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Open Torrent Live Movies & Series")
                     }
                 }
             }
