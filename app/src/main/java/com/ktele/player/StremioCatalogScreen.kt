@@ -401,7 +401,7 @@ fun StremioCatalogScreen(onBack: () -> Unit, onPlay: (StremioPlaybackSource) -> 
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.weight(1f)) {
                 Text("Torrent Live Movies & Series", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text("Nuvio catalog · Torrentio streams · Magnet Player", color = Color(0xFFB9C2D0), fontSize = 12.sp)
+                Text("Nuvio catalog · Torrent streams · In-app player", color = Color(0xFFB9C2D0), fontSize = 12.sp)
             }
             TextButton(onClick = onBack) { Text("Back", color = Color(0xFF13CFF0)) }
         }
@@ -504,6 +504,7 @@ fun StremioCatalogScreen(onBack: () -> Unit, onPlay: (StremioPlaybackSource) -> 
                     availableAudio.forEach { quality -> FilterPill(quality, audioFilter == quality) { audioFilter = quality } }
                 }
                 Text("Sources · ${filteredSources.size}", color = Color.White, fontWeight = FontWeight.SemiBold)
+                Text("Higher seed counts usually buffer better; try another source if playback stalls.", color = Color(0xFFB9C2D0), fontSize = 12.sp)
                 filteredSources.forEach { source ->
                     SourceCard(source, { onPlay(source) }, {
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
