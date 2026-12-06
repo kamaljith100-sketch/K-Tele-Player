@@ -6,6 +6,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
+import android.widget.Toast
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -23,8 +24,10 @@ import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.webkit.WebSettings
@@ -44,6 +47,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -51,6 +55,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -87,6 +92,10 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.Modifier
@@ -151,6 +160,8 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -229,15 +240,27 @@ private class MediaPlaybackNotificationController(
     }
     fun attach(player: Player) {
         if (activePlayer === player) return
-        detach(activePlayer)
+        runCatching { detach(activePlayer) }
         activePlayer = player
-        mediaSession = MediaSession.Builder(activity, player).build()
-        notificationManager.setPlayer(player)
+        // Media controls are optional. A failure here must never close the app.
+        try {
+            mediaSession = MediaSession.Builder(activity, player)
+                .setId("ktele-media-" + System.identityHashCode(player))
+                .build()
+        } catch (error: Throwable) {
+            android.util.Log.e("KTelePlayer", "Media session unavailable", error)
+            mediaSession = null
+        }
+        try {
+            notificationManager.setPlayer(player)
+        } catch (error: Throwable) {
+            android.util.Log.e("KTelePlayer", "Media notification unavailable", error)
+        }
     }
     fun detach(player: Player?) {
         if (player == null || activePlayer !== player) return
-        notificationManager.setPlayer(null)
-        mediaSession?.release()
+        runCatching { notificationManager.setPlayer(null) }
+        runCatching { mediaSession?.release() }
         mediaSession = null
         activePlayer = null
     }
@@ -376,6 +399,19 @@ private data class ResolvedMusicTrack(
     val imageUrl: String?
 )
 
+private data class MusicHomeSection(
+    val title: String,
+    val query: String,
+    val songs: List<KUniverseSong>
+)
+
+private data class MusicHomeData(
+    val speedSongs: List<KUniverseSong>,
+    val suggestedSongs: List<KUniverseSong>,
+    val sections: List<MusicHomeSection>,
+    val artists: List<KUniverseSong>
+)
+
 private const val MUSIC_API_BASE_URL = "https://music-api.albatross0071.workers.dev/api"
 
 
@@ -450,6 +486,488 @@ private fun parseMusicSongResult(
         language = language,
         description = description
     )
+}
+
+private fun decodeMusicText(value: String): String =
+    if ('&' !in value) value
+    else android.text.Html.fromHtml(value, android.text.Html.FROM_HTML_MODE_LEGACY).toString()
+
+private fun loadMusicHomeSongs(query: String, limit: Int): List<KUniverseSong> {
+    val payload = musicApiJson(
+        MUSIC_API_BASE_URL + "/search/songs?query=" + Uri.encode(query) + "&page=0&limit=" + limit
+    ) ?: return emptyList()
+    val results = payload.optJSONObject("data")?.optJSONArray("results") ?: return emptyList()
+    return buildList {
+        for (index in 0 until results.length()) {
+            val song = results.optJSONObject(index)?.let { parseMusicSongResult(it) } ?: continue
+            add(song.copy(title = decodeMusicText(song.title), artist = decodeMusicText(song.artist)))
+        }
+    }
+}
+
+private fun loadMusicHomeArtist(query: String): KUniverseSong? {
+    val payload = musicApiJson(
+        MUSIC_API_BASE_URL + "/search/artists?query=" + Uri.encode(query) + "&page=0&limit=3"
+    ) ?: return null
+    val results = payload.optJSONObject("data")?.optJSONArray("results") ?: return null
+    val normalizedQuery = query.replace(".", "").replace(",", "").trim()
+    val match = (0 until results.length())
+        .mapNotNull { results.optJSONObject(it) }
+        .firstOrNull {
+            it.optString("name").replace(".", "").replace(",", "").contains(normalizedQuery, ignoreCase = true)
+        } ?: results.optJSONObject(0) ?: return null
+    val name = decodeMusicText(match.optString("name").trim()).ifBlank { query }
+    val images = match.optJSONArray("image")
+    val imageUrl = images
+        ?.optJSONObject(images.length() - 1)
+        ?.optString("url")
+        ?.takeIf { it.startsWith("http") }
+        ?: match.optString("image").takeIf { it.startsWith("http") }
+    return KUniverseSong(
+        title = name,
+        artist = "Artist",
+        sourceId = match.optString("id").takeIf { it.isNotBlank() },
+        imageUrl = imageUrl,
+        resultType = "artist"
+    )
+}
+
+@Composable
+private fun MusicPosterSection(
+    section: MusicHomeSection,
+    menuSongKey: String?,
+    songKey: (KUniverseSong) -> String,
+    onMenuChange: (String?) -> Unit,
+    onPlay: (KUniverseSong, List<KUniverseSong>) -> Unit,
+    onShowMore: (MusicHomeSection) -> Unit
+) {
+    Column {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 26.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                section.title,
+                color = Color.White,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(
+                onClick = { onShowMore(section) },
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+            ) {
+                Text("Show more", color = Color(0xFFCFD2DB), fontSize = 14.sp)
+            }
+        }
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            items(section.songs, key = { "poster-${section.title}-${songKey(it)}" }) { song ->
+                val key = songKey(song)
+                Column(modifier = Modifier.width(158.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(190.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF191919))
+                            .clickable { onPlay(song, section.songs) }
+                    ) {
+                        song.imageUrl?.let { image ->
+                            AsyncImage(
+                                model = image,
+                                contentDescription = song.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } ?: AppLogo(modifier = Modifier.fillMaxSize().padding(36.dp))
+                        Box(
+                            modifier = Modifier.fillMaxSize().background(
+                                Brush.verticalGradient(0.56f to Color.Transparent, 1f to Color(0xCC000000))
+                            )
+                        )
+                        Text(
+                            "â¶",
+                            color = Color.White,
+                            fontSize = 30.sp,
+                            modifier = Modifier.align(Alignment.Center)
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(
+                            modifier = Modifier.weight(1f).clickable { onPlay(song, section.songs) }.padding(top = 5.dp)
+                        ) {
+                            Text(
+                                song.artist.uppercase(),
+                                color = Color(0xFFB0B4C0),
+                                fontSize = 10.sp,
+                                letterSpacing = 1.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                song.title,
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Box {
+                            TextButton(
+                                onClick = { onMenuChange(if (menuSongKey == key) null else key) },
+                                contentPadding = PaddingValues(0.dp),
+                                modifier = Modifier.width(26.dp)
+                            ) { Text("â®", color = Color.White, fontSize = 20.sp) }
+                            DropdownMenu(
+                                expanded = menuSongKey == key,
+                                onDismissRequest = { onMenuChange(null) }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Play") },
+                                    onClick = {
+                                        onMenuChange(null)
+                                        onPlay(song, section.songs)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MusicArtistsContent(
+    artists: List<KUniverseSong>,
+    onArtistClick: (KUniverseSong) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (artists.isEmpty()) {
+        Box(modifier = modifier, contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = Color(0xFF50E879))
+        }
+        return
+    }
+    Column(
+        modifier = modifier.background(Color(0xFF080808)).verticalScroll(rememberScrollState()).padding(bottom = 28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            "A R T I S T S",
+            color = Color.White,
+            fontSize = 30.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 8.sp,
+            modifier = Modifier.padding(top = 54.dp, bottom = 42.dp)
+        )
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+            val featureSize = maxWidth * 0.51f
+            val smallSize = (maxWidth - featureSize - 12.dp) / 2
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ArtistCircle(artists[0], featureSize, onArtistClick)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    artists.drop(1).take(4).chunked(2).forEach { pair ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            pair.forEach { ArtistCircle(it, smallSize, onArtistClick) }
+                            if (pair.size == 1) Spacer(modifier = Modifier.size(smallSize))
+                        }
+                    }
+                }
+            }
+        }
+        artists.drop(5).forEach { artist ->
+            ArtistCircle(artist, 150.dp, onArtistClick)
+        }
+    }
+}
+
+@Composable
+private fun ArtistCircle(
+    artist: KUniverseSong,
+    size: Dp,
+    onClick: (KUniverseSong) -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(RoundedCornerShape(50))
+            .background(Color(0xFF202027))
+            .clickable { onClick(artist) }
+    ) {
+        artist.imageUrl?.let { image ->
+            AsyncImage(
+                model = image,
+                contentDescription = artist.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } ?: AppLogo(modifier = Modifier.fillMaxSize().padding(size * 0.22f))
+    }
+}
+
+@Composable
+private fun MusicHomeContent(
+    speedSongs: List<KUniverseSong>,
+    suggestedSongs: List<KUniverseSong>,
+    sections: List<MusicHomeSection>,
+    artists: List<KUniverseSong>,
+    loading: Boolean,
+    menuSongKey: String?,
+    songKey: (KUniverseSong) -> String,
+    isLiked: (KUniverseSong) -> Boolean,
+    onMenuChange: (String?) -> Unit,
+    onPlay: (KUniverseSong, List<KUniverseSong>) -> Unit,
+    onToggleLike: (KUniverseSong) -> Unit,
+    onShowMore: (MusicHomeSection) -> Unit,
+    onArtistClick: (KUniverseSong) -> Unit,
+    onShowAllArtists: () -> Unit,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (loading && speedSongs.isEmpty() && suggestedSongs.isEmpty() && sections.all { it.songs.isEmpty() }) {
+        Box(modifier = modifier, contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = Color(0xFF50E879))
+        }
+        return
+    }
+    if (speedSongs.isEmpty() && suggestedSongs.isEmpty() && sections.all { it.songs.isEmpty() }) {
+        Column(
+            modifier = modifier.padding(24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text("Songs could not be loaded. Check your internet connection.", color = Color(0xFFB4D6B8))
+            Spacer(modifier = Modifier.height(12.dp))
+            Button(onClick = onRetry) { Text("Retry") }
+        }
+        return
+    }
+    val tileSize = 124.dp
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(bottom = 16.dp)
+    ) {
+        if (speedSongs.isNotEmpty()) {
+            item(key = "speed-title") {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Speed List", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text("Swipe â", color = Color(0xFFB0B4C0), fontSize = 14.sp)
+                }
+            }
+            item(key = "speed-grid") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(speedSongs.chunked(3)) { column ->
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            column.forEach { song ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(tileSize)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color(0xFF1A1A1A))
+                                        .clickable { onPlay(song, speedSongs) }
+                                ) {
+                                    if (song.imageUrl != null) {
+                                        AsyncImage(
+                                            model = song.imageUrl,
+                                            contentDescription = song.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        AppLogo(modifier = Modifier.fillMaxSize().padding(24.dp))
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    0.45f to Color.Transparent,
+                                                    1f to Color(0xD0000000)
+                                                )
+                                            )
+                                    )
+                                    Column(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomStart)
+                                            .padding(horizontal = 8.dp, vertical = 8.dp)
+                                    ) {
+                                        Text(
+                                            song.artist.uppercase(),
+                                            color = Color(0xFFD6D6D6),
+                                            fontSize = 9.sp,
+                                            letterSpacing = 1.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            song.title,
+                                            color = Color.White,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (suggestedSongs.isNotEmpty()) {
+            item(key = "suggested-title") {
+                Text(
+                    "Suggested for You",
+                    color = Color.White,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 26.dp, bottom = 10.dp)
+                )
+            }
+            items(suggestedSongs.chunked(2)) { pair ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    pair.forEach { song ->
+                        val key = songKey(song)
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (menuSongKey == key) Color(0xFF3A4152) else Color.Transparent)
+                                .clickable { onPlay(song, suggestedSongs) }
+                                .padding(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (song.imageUrl != null) {
+                                AsyncImage(
+                                    model = song.imageUrl,
+                                    contentDescription = song.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(52.dp).clip(RoundedCornerShape(4.dp))
+                                )
+                            } else {
+                                AppLogo(modifier = Modifier.size(52.dp))
+                            }
+                            Column(modifier = Modifier.weight(1f).padding(start = 10.dp)) {
+                                Text(
+                                    song.artist.uppercase(),
+                                    color = Color(0xFFB0B4C0),
+                                    fontSize = 10.sp,
+                                    letterSpacing = 1.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    song.title,
+                                    color = Color.White,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Box {
+                                TextButton(
+                                    onClick = { onMenuChange(if (menuSongKey == key) null else key) },
+                                    contentPadding = PaddingValues(0.dp),
+                                    modifier = Modifier.width(28.dp)
+                                ) {
+                                    Text("â®", color = Color.White, fontSize = 20.sp)
+                                }
+                                DropdownMenu(
+                                    expanded = menuSongKey == key,
+                                    onDismissRequest = { onMenuChange(null) }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Play") },
+                                        onClick = {
+                                            onMenuChange(null)
+                                            onPlay(song, suggestedSongs)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(if (isLiked(song)) "Remove from Liked Songs" else "Add to Liked Songs") },
+                                        onClick = {
+                                            onToggleLike(song)
+                                            onMenuChange(null)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+        sections.forEach { section ->
+            if (section.songs.isNotEmpty()) {
+                item(key = "home-section-${section.title}") {
+                    MusicPosterSection(
+                        section = section,
+                        menuSongKey = menuSongKey,
+                        songKey = songKey,
+                        onMenuChange = onMenuChange,
+                        onPlay = onPlay,
+                        onShowMore = onShowMore
+                    )
+                }
+            }
+        }
+        if (artists.isNotEmpty()) {
+            item(key = "home-artists-title") {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 14.dp, top = 26.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Artists", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    TextButton(onClick = onShowAllArtists) { Text("See all", color = Color(0xFFCFD2DB)) }
+                }
+            }
+            item(key = "home-artists-list") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    items(artists, key = { "artist-${songKey(it)}" }) { artist ->
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.clickable { onArtistClick(artist) }
+                        ) {
+                            ArtistCircle(artist, 88.dp, onArtistClick)
+                            Text(
+                                artist.title,
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.width(96.dp).padding(top = 6.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 private fun loadMusicCollectionSongs(collection: KUniverseSong): List<KUniverseSong> {
@@ -643,9 +1161,9 @@ private fun parseLyrics(text: String): List<LyricLine> {
 private fun detectMusicLanguage(query: String): String? {
     val normalized = query.trim().lowercase()
     return when {
-        normalized.contains("മലയാള") || normalized.contains("malayalam") -> "malayalam"
-        normalized.contains("தமிழ்") || normalized.contains("tamil") -> "tamil"
-        normalized.contains("हिंदी") || normalized.contains("hindi") -> "hindi"
+        normalized.contains("à´®à´²à´¯à´¾à´³") || normalized.contains("malayalam") -> "malayalam"
+        normalized.contains("à®¤à®®à®¿à®´à¯") || normalized.contains("tamil") -> "tamil"
+        normalized.contains("à¤¹à¤¿à¤à¤¦à¥") || normalized.contains("hindi") -> "hindi"
         normalized.contains("english") -> "english"
         else -> null
     }
@@ -877,7 +1395,7 @@ private data class OttMovieSource(
 )
 
 private val ottMovieSources = listOf(
-    OttMovieSource("Server One", "https://watch-v2.autoembed.app/home"),
+    OttMovieSource("Server 1", "https://watch-v2.autoembed.app/home"),
     OttMovieSource("Server 2", "https://netmirror.center/"),
     OttMovieSource("Server 3", "https://cineby.my/movies")
 )
@@ -1374,10 +1892,14 @@ data class VideoItem(
 // Keep player startup and rebuffer thresholds explicit.
 private const val VIDEO_MIN_BUFFER_MS = 20_000
 private const val VIDEO_MAX_BUFFER_MS = 40_000
-private const val VIDEO_START_BUFFER_MS = 500
-private const val VIDEO_REBUFFER_BUFFER_MS = 1_000
+private const val VIDEO_START_BUFFER_MS = 1_000
+private const val VIDEO_REBUFFER_BUFFER_MS = 2_500
+private const val TORRENT_MIN_BUFFER_MS = 30_000
+private const val TORRENT_MAX_BUFFER_MS = 60_000
+private const val TORRENT_START_BUFFER_MS = 1_500
+private const val TORRENT_REBUFFER_BUFFER_MS = 3_000
 private const val FALLBACK_START_COUNTDOWN_SECONDS = 3L
-private const val TORRENT_PREPARE_BYTES = 512L * 1024L
+private const val TORRENT_PREPARE_BYTES = 1024L * 1024L
 
 // Use a small first range for quick startup, then larger ranges for throughput.
 private const val TELEGRAM_STREAM_INITIAL_CHUNK_BYTES = 256L * 1024L
@@ -1830,7 +2352,7 @@ private const val MUSIC_BRANDING_HOOK = """
 
         var back = document.createElement('button');
         back.type = 'button';
-        back.textContent = '‹  Browse Music';
+        back.textContent = 'â¹  Browse Music';
         back.style.cssText = 'border:0;background:transparent;color:#8cf5a7;font-size:16px;padding:4px 0 18px';
         back.onclick = function() { panel.style.display = 'none'; };
         panel.appendChild(back);
@@ -2133,7 +2655,7 @@ private const val MUSIC_BRANDING_HOOK = """
         if (document.getElementById('__kteleBrandBadge') || !document.body) return;
         var badge = document.createElement('div');
         badge.id = '__kteleBrandBadge';
-        badge.innerHTML = '<span style="font-size:18px;line-height:1">✦</span><span>K Universe</span>';
+        badge.innerHTML = '<span style="font-size:18px;line-height:1">â¦</span><span>K Universe</span>';
         badge.style.cssText = 'position:fixed;top:8px;left:8px;z-index:2147483647;display:flex;align-items:center;gap:7px;padding:7px 11px;border-radius:18px;background:rgba(5,15,10,.92);color:#8cf5a7;font:700 13px sans-serif;box-shadow:0 2px 12px rgba(0,0,0,.35);pointer-events:none';
         document.body.appendChild(badge);
     }
@@ -2270,7 +2792,7 @@ private fun MediaPlayButton(
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(
-                text = "▶",
+                text = "â¶",
                 fontSize = 24.sp,
                 fontWeight = FontWeight.Bold
             )
@@ -2302,6 +2824,8 @@ class MainActivity : ComponentActivity() {
 
     private var stage by mutableStateOf("starting")
     private var message by mutableStateOf("")
+    private var authRequestInFlight by mutableStateOf(false)
+    private var authRequestStage: String? = null
     private var myUserId by mutableStateOf<Long?>(null)
     private var savedMessagesChatId by mutableStateOf<Long?>(null)
 
@@ -2329,7 +2853,6 @@ class MainActivity : ComponentActivity() {
     private var radioOnlyMode by mutableStateOf(false)
     private var malayalamRadioOpen by mutableStateOf(false)
     private var iptvOpen by mutableStateOf(false)
-    private var settingsOpen by mutableStateOf(false)
     private var homeOpen by mutableStateOf(false)
     private var menuOpen by mutableStateOf(true)
     private var mediaHubOpen by mutableStateOf(false)
@@ -2353,6 +2876,9 @@ class MainActivity : ComponentActivity() {
         savedInstanceState: Bundle?
     ) {
         super.onCreate(savedInstanceState)
+
+        installCrashReporter()
+        lastCrashReport = readAndClearCrashReport()
 
         startTelegram()
         initTorrentStream()
@@ -2383,9 +2909,79 @@ class MainActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.background
                 ) {
                     Screen()
+                    lastCrashReport?.let { report -> CrashReportDialog(report) }
                 }
             }
         }
+    }
+
+    private var lastCrashReport by mutableStateOf<String?>(null)
+
+    private fun crashReportFile() = java.io.File(filesDir, "last_crash.txt")
+
+    private fun installCrashReporter() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            try {
+                val writer = java.io.StringWriter()
+                error.printStackTrace(java.io.PrintWriter(writer))
+                val header = "K Universe " + BuildConfig.VERSION_NAME +
+                    " (" + BuildConfig.VERSION_CODE + ")\n" +
+                    "Android " + Build.VERSION.RELEASE + " / SDK " + Build.VERSION.SDK_INT +
+                    " / " + Build.MANUFACTURER + " " + Build.MODEL + "\n" +
+                    "Thread: " + thread.name + "\n\n"
+                crashReportFile().writeText((header + writer.toString()).take(20_000))
+            } catch (_: Throwable) {
+            }
+            previous?.uncaughtException(thread, error)
+        }
+    }
+
+    private fun readAndClearCrashReport(): String? = try {
+        val file = crashReportFile()
+        if (file.exists()) file.readText().also { file.delete() }.ifBlank { null } else null
+    } catch (_: Throwable) {
+        null
+    }
+
+    private fun recordWebViewRendererGone(screen: String, url: String?, detail: RenderProcessGoneDetail) {
+        val host = runCatching { Uri.parse(url.orEmpty()).host }.getOrNull().orEmpty()
+        val report = "K Universe " + BuildConfig.VERSION_NAME + "\n" +
+            "Android " + Build.VERSION.RELEASE + " / " + Build.MANUFACTURER + " " + Build.MODEL + "\n" +
+            screen + " web page renderer stopped (crashed=" + detail.didCrash() +
+            ", priority=" + detail.rendererPriorityAtExit() + ", site=" + host + ")"
+        android.util.Log.e("KTelePlayer", report)
+        lastCrashReport = report
+    }
+
+    @Composable
+    private fun CrashReportDialog(report: String) {
+        val context = LocalContext.current
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { lastCrashReport = null },
+            title = { Text("App closed unexpectedly last time") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text("Copy this report and send it so the problem can be fixed.")
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(report, fontSize = 11.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                    clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("K Universe crash report", report))
+                    Toast.makeText(context, "Crash report copied", Toast.LENGTH_SHORT).show()
+                }) { Text("Copy report") }
+            },
+            dismissButton = {
+                TextButton(onClick = { lastCrashReport = null }) { Text("Close") }
+            }
+        )
     }
 
 
@@ -2489,7 +3085,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startTelegram() {
-        if (BuildConfig.TG_API_ID == 0) {
+        if (BuildConfig.TG_API_ID <= 0 || BuildConfig.TG_API_HASH.isBlank()) {
             stage = "error"
             message = "API keys missing in this build"
             return
@@ -2530,19 +3126,19 @@ class MainActivity : ComponentActivity() {
             }
 
             is TdApi.AuthorizationStateWaitPhoneNumber -> {
-                stage = "phone"
+                setAuthenticationStage("phone")
             }
 
             is TdApi.AuthorizationStateWaitCode -> {
-                stage = "code"
+                setAuthenticationStage("code")
             }
 
             is TdApi.AuthorizationStateWaitPassword -> {
-                stage = "password"
+                setAuthenticationStage("password")
             }
 
             is TdApi.AuthorizationStateReady -> {
-                stage = "ready"
+                setAuthenticationStage("ready")
                 client?.send(
                     TdApi.GetMe(),
                     Client.ResultHandler { result ->
@@ -2557,6 +3153,15 @@ class MainActivity : ComponentActivity() {
             else -> {
             }
         }
+    }
+
+
+    private fun setAuthenticationStage(nextStage: String) {
+        if (stage == nextStage) return
+        stage = nextStage
+        authRequestInFlight = false
+        authRequestStage = null
+        message = ""
     }
 
 
@@ -2764,7 +3369,10 @@ class MainActivity : ComponentActivity() {
                 title,
                 "$minutes min  |  $mb MB",
                 file.id,
-                bytes
+                bytes,
+                localPath = file.local.path.takeIf {
+                    file.local.isDownloadingCompleted && it.isNotBlank() && File(it).isFile
+                }
             )
         }
 
@@ -2810,7 +3418,10 @@ class MainActivity : ComponentActivity() {
                 title,
                 "file  |  $mb MB",
                 file.id,
-                bytes
+                bytes,
+                localPath = file.local.path.takeIf {
+                    file.local.isDownloadingCompleted && it.isNotBlank() && File(it).isFile
+                }
             )
         }
 
@@ -2942,31 +3553,61 @@ class MainActivity : ComponentActivity() {
     private fun submit(
         text: String
     ) {
-        when (stage) {
-            "phone" -> {
-                send(
-                    TdApi.SetAuthenticationPhoneNumber(
-                        text.trim(),
-                        null
-                    )
-                )
+        if (authRequestInFlight) return
+        val requestStage = stage
+        val value = if (requestStage == "password") text else text.trim()
+        if (value.isBlank()) {
+            message = when (requestStage) {
+                "phone" -> "Enter your phone number with country code."
+                "code" -> "Enter the login code from Telegram."
+                else -> "Enter your two-step verification password."
             }
+            return
+        }
 
-            "code" -> {
-                send(
-                    TdApi.CheckAuthenticationCode(
-                        text.trim()
-                    )
-                )
-            }
+        val request: TdApi.Function<*> = when (requestStage) {
+            "phone" -> TdApi.SetAuthenticationPhoneNumber(value, null)
+            "code" -> TdApi.CheckAuthenticationCode(value)
+            "password" -> TdApi.CheckAuthenticationPassword(value)
+            else -> return
+        }
+        val activeClient = client
+        if (activeClient == null) {
+            message = "Telegram is still starting. Please try again."
+            return
+        }
 
-            "password" -> {
-                send(
-                    TdApi.CheckAuthenticationPassword(
-                        text
-                    )
-                )
-            }
+        authRequestInFlight = true
+        authRequestStage = requestStage
+        message = ""
+        try {
+            activeClient.send(request, Client.ResultHandler { result ->
+                if (result is TdApi.Error) {
+                    runOnUiThread {
+                        if (authRequestStage == requestStage) {
+                            authRequestInFlight = false
+                            authRequestStage = null
+                            message = if (result.message.contains("another authorization query", true)) {
+                                "A Telegram login request is already running. Wait a moment, then try again."
+                            } else {
+                                result.message.ifBlank { "Telegram login failed. Please try again." }
+                            }
+                        }
+                    }
+                } else if (result !is TdApi.Ok) {
+                    runOnUiThread {
+                        if (authRequestStage == requestStage) {
+                            authRequestInFlight = false
+                            authRequestStage = null
+                            message = "Telegram login did not complete. Please try again."
+                        }
+                    }
+                }
+            })
+        } catch (error: Throwable) {
+            authRequestInFlight = false
+            authRequestStage = null
+            message = error.message ?: "Could not send Telegram login request."
         }
     }
 
@@ -2977,6 +3618,7 @@ class MainActivity : ComponentActivity() {
 
         when {
             currentVideo != null -> PlayerScreen(currentVideo)
+            musicBrowserOpen -> MusicBrowserScreen()
             homeOpen -> HomeScreen()
             menuOpen -> MainMenuScreen()
             mediaHubOpen -> MediaHubScreen()
@@ -2988,7 +3630,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            musicBrowserOpen -> MusicBrowserScreen()
             malayalamRadioOpen -> MalayalamRadioScreen()
             telegramLoginOpen -> TelegramLoginScreen()
             browserOpen -> {
@@ -2999,7 +3640,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            settingsOpen -> SettingsScreen()
             iptvOpen -> IptvScreen()
             torrentSourceUrl != null -> TorrentSourceDialog()
             else -> ListScreen()
@@ -3141,10 +3781,10 @@ class MainActivity : ComponentActivity() {
 
             val loadControl = DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
-                    VIDEO_MIN_BUFFER_MS,
-                    VIDEO_MAX_BUFFER_MS,
-                    VIDEO_START_BUFFER_MS,
-                    VIDEO_REBUFFER_BUFFER_MS
+                    if (torrent != null) TORRENT_MIN_BUFFER_MS else VIDEO_MIN_BUFFER_MS,
+                    if (torrent != null) TORRENT_MAX_BUFFER_MS else VIDEO_MAX_BUFFER_MS,
+                    if (torrent != null) TORRENT_START_BUFFER_MS else VIDEO_START_BUFFER_MS,
+                    if (torrent != null) TORRENT_REBUFFER_BUFFER_MS else VIDEO_REBUFFER_BUFFER_MS
                 )
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build()
@@ -3153,6 +3793,7 @@ class MainActivity : ComponentActivity() {
                 .setExtensionRendererMode(
                     DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
                 )
+                .setEnableDecoderFallback(true)
 
             val exo = ExoPlayer.Builder(context, renderersFactory)
                 .setLoadControl(loadControl)
@@ -3307,11 +3948,11 @@ class MainActivity : ComponentActivity() {
         }
 
         DisposableEffect(player) {
-            mediaNotificationController.attach(player)
+            runCatching { mediaNotificationController.attach(player) }.onFailure { android.util.Log.e("KTelePlayer", "Media controls unavailable", it) }
             onDispose {
-                mediaNotificationController.detach(player)
+                runCatching { mediaNotificationController.detach(player) }
                 player.release()
-                if (item.localPath != null && !torrentDownloadMode) {
+                if (item.torrent != null && !torrentDownloadMode) {
                     stopTorrent()
                 }
             }
@@ -3392,7 +4033,7 @@ class MainActivity : ComponentActivity() {
                                     ) {
                                         Text(
                                             text = if (preset.id == subtitleColorId) {
-                                                "✓ ${preset.label}"
+                                                "â ${preset.label}"
                                             } else {
                                                 preset.label
                                             },
@@ -3422,7 +4063,7 @@ class MainActivity : ComponentActivity() {
                     )
                     val etaSeconds = estimatedStartSeconds
                     Text(
-                        text = etaSeconds?.let { "${it}s" } ?: "…",
+                        text = etaSeconds?.let { "${it}s" } ?: "â¦",
                         color = Color.Red,
                         style = MaterialTheme.typography.headlineMedium
                     )
@@ -3522,7 +4163,7 @@ class MainActivity : ComponentActivity() {
                                     ) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Text(
-                                                text = "µ",
+                                                text = "Âµ",
                                                 color = Color.White,
                                                 fontSize = 42.sp,
                                                 fontWeight = FontWeight.Bold
@@ -3535,7 +4176,7 @@ class MainActivity : ComponentActivity() {
                                         Text(torrentSourceSize, color = Color(0xFFC0C5D7))
                                     }
                                     Text(
-                                        text = "◉",
+                                        text = "â",
                                         color = Color(0xFF00D9FF),
                                         fontSize = 30.sp
                                     )
@@ -3552,7 +4193,7 @@ class MainActivity : ComponentActivity() {
                                     CircularProgressIndicator(modifier = Modifier.size(22.dp))
                                     Spacer(modifier = Modifier.size(10.dp))
                                     Column {
-                                        Text("Finding peers and preparing video…", color = Color.White)
+                                        Text("Finding peers and preparing videoâ¦", color = Color.White)
                                         if (torrentProgress > 0) {
                                             Text("Buffered: ${torrentProgress}%", color = Color(0xFFB9C2D0))
                                         }
@@ -3594,7 +4235,7 @@ class MainActivity : ComponentActivity() {
     private suspend fun loadIptvPlaylist(sourceUrl: String) {
         val trimmedUrl = sourceUrl.trim()
         if (trimmedUrl.isEmpty()) {
-            iptvError = "Enter an M3U playlist URL in Settings"
+            iptvError = "Enter an M3U playlist URL above"
             return
         }
 
@@ -3647,11 +4288,14 @@ class MainActivity : ComponentActivity() {
             )
         }
         var selectedChannel by remember { mutableStateOf<IptvChannel?>(null) }
+        var playlistUrl by remember { mutableStateOf(iptvPlaylistUrl) }
+        val scope = rememberCoroutineScope()
 
         LaunchedEffect(Unit) {
             val savedUrl = favoritePreferences.getString("playlist_url", null)
             if (!savedUrl.isNullOrBlank()) {
                 iptvPlaylistUrl = savedUrl
+                playlistUrl = savedUrl
             }
             if (iptvChannels.isEmpty() && !iptvLoading) {
                 loadIptvPlaylist(savedUrl ?: iptvPlaylistUrl)
@@ -3684,7 +4328,7 @@ class MainActivity : ComponentActivity() {
             return
         }
 
-        BackHandler { iptvOpen = false }
+        BackHandler { openMediaHub() }
 
         Column(
             modifier = Modifier
@@ -3699,15 +4343,41 @@ class MainActivity : ComponentActivity() {
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text("IPTV", style = MaterialTheme.typography.headlineMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = {
-                        iptvOpen = false
-                        settingsOpen = true
-                    }) {
-                        Text("Settings")
-                    }
-                    TextButton(onClick = { iptvOpen = false }) {
-                        Text("Home")
+                TextButton(onClick = { iptvOpen = false }) {
+                    Text("Home")
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(ui.cardPadding)) {
+                    Text("IPTV playlist", style = MaterialTheme.typography.titleLarge)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        "Paste another M3U playlist URL to change channels.",
+                        color = Color(0xFFB9C2D0)
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = playlistUrl,
+                        onValueChange = { playlistUrl = it },
+                        label = { Text("M3U playlist URL") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Button(
+                        onClick = {
+                            val trimmedUrl = playlistUrl.trim()
+                            iptvPlaylistUrl = trimmedUrl
+                            favoritePreferences.edit().putString("playlist_url", trimmedUrl).apply()
+                            scope.launch { loadIptvPlaylist(trimmedUrl) }
+                        },
+                        enabled = !iptvLoading,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (iptvLoading) "Loading…" else "Save & load")
                     }
                 }
             }
@@ -3765,7 +4435,7 @@ class MainActivity : ComponentActivity() {
                             if (searchQuery.trim().isNotEmpty()) {
                                 "Try another channel name or clear the search."
                             } else {
-                                "Load channels from Settings to see them here."
+                                "Add a playlist URL above to load channels."
                             },
                             color = Color(0xFFB9C2D0)
                         )
@@ -3818,7 +4488,7 @@ class MainActivity : ComponentActivity() {
             ) {
                 Text(channel.name, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 TextButton(onClick = onToggleFavorite) {
-                    Text(if (isFavorite) "★" else "☆")
+                    Text(if (isFavorite) "â" else "â")
                 }
                 Button(onClick = onPlay) {
                     Text("Play")
@@ -3921,7 +4591,7 @@ class MainActivity : ComponentActivity() {
                     loadingStationName = null
                     if (streams.isEmpty()) {
                         radioError =
-                            "${station.name} stream കണ്ടെത്താനായില്ല. വീണ്ടും Play അമർത്തൂ."
+                            "${station.name} stream à´à´£àµà´àµà´¤àµà´¤à´¾à´¨à´¾à´¯à´¿à´²àµà´². à´µàµà´£àµà´àµà´ Play à´à´®àµ¼à´¤àµà´¤àµ."
                     } else {
                         val resolvedStation = station.copy(streamUrls = streams)
                         // Keep the resolved URL list in the visible station item.
@@ -3952,7 +4622,7 @@ class MainActivity : ComponentActivity() {
         }
 
         DisposableEffect(player) {
-            mediaNotificationController.attach(player)
+            runCatching { mediaNotificationController.attach(player) }.onFailure { android.util.Log.e("KTelePlayer", "Media controls unavailable", it) }
             val listener = object : Player.Listener {
                 override fun onIsPlayingChanged(playing: Boolean) {
                     isPlaying = playing
@@ -3968,14 +4638,14 @@ class MainActivity : ComponentActivity() {
                         radioError = ""
                     } else {
                         isPlaying = false
-                        radioError = "${station?.name ?: "Radio"} stream ഇപ്പോൾ ലഭ്യമല്ല. മറ്റൊരു station തിരഞ്ഞെടുക്കൂ."
+                        radioError = "${station?.name ?: "Radio"} stream à´à´ªàµà´ªàµàµ¾ à´²à´­àµà´¯à´®à´²àµà´². à´®à´±àµà´±àµà´°àµ station à´¤à´¿à´°à´àµà´àµà´àµà´àµà´àµ."
                     }
                 }
             }
             player.addListener(listener)
             onDispose {
                 player.removeListener(listener)
-                mediaNotificationController.detach(player)
+                runCatching { mediaNotificationController.detach(player) }
                 player.release()
             }
         }
@@ -4028,13 +4698,13 @@ class MainActivity : ComponentActivity() {
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    "താഴെയുള്ള ചാനലുകൾ കാണാൻ മുകളിലേക്ക് swipe ചെയ്യുക",
+                    "à´¤à´¾à´´àµà´¯àµà´³àµà´³ à´à´¾à´¨à´²àµà´àµ¾ à´à´¾à´£à´¾àµ» à´®àµà´à´³à´¿à´²àµà´àµà´àµ swipe à´àµà´¯àµà´¯àµà´",
                     color = Color(0xFF13CFF0),
                     style = MaterialTheme.typography.bodySmall
                 )
                 if (directoryLoading) {
                     Text(
-                        "കൂടുതൽ stations load ചെയ്യുന്നു…",
+                        "à´àµà´àµà´¤àµ½ stations load à´àµà´¯àµà´¯àµà´¨àµà´¨àµâ¦",
                         color = Color(0xFFB9C2D0),
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -4063,13 +4733,13 @@ class MainActivity : ComponentActivity() {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(ui.cardPadding)) {
                         Text(
-                            if (selectedStation == null) "ഒരു station തിരഞ്ഞെടുക്കൂ"
+                            if (selectedStation == null) "à´à´°àµ station à´¤à´¿à´°à´àµà´àµà´àµà´àµà´àµ"
                             else "Now playing: ${selectedStation!!.name}",
                             style = MaterialTheme.typography.titleMedium
                         )
                         Text(
-                            if (isPlaying) "● LIVE"
-                            else "Play ബട്ടൺ അമർത്തി കേൾക്കാം",
+                            if (isPlaying) "â LIVE"
+                            else "Play à´¬à´àµà´àµº à´à´®àµ¼à´¤àµà´¤à´¿ à´àµàµ¾à´àµà´à´¾à´",
                             color = if (isPlaying) Color(0xFF55E39B) else Color(0xFFB9C2D0)
                         )
                         if (radioError.isNotEmpty()) {
@@ -4084,7 +4754,7 @@ class MainActivity : ComponentActivity() {
                 item {
                     Text(
                         if (favoritesOnly) {
-                            "No favorite radio stations yet. Tap ☆ on a station to save it."
+                            "No favorite radio stations yet. Tap â on a station to save it."
                         } else {
                             "No radio stations match \"$searchQuery\"."
                         },
@@ -4166,7 +4836,7 @@ class MainActivity : ComponentActivity() {
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
                     ) {
                         Text(
-                            if (isFavorite) "★ Favorite" else "☆ Favorite",
+                            if (isFavorite) "â Favorite" else "â Favorite",
                             color = if (isFavorite) Color(0xFFFFD54F) else Color(0xFFB9C2D0)
                         )
                     }
@@ -4178,101 +4848,6 @@ class MainActivity : ComponentActivity() {
                                 isCurrent && isPlaying -> "Pause"
                                 else -> "Play"
                             }
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    @Composable
-    private fun SettingsScreen() {
-        val context = LocalContext.current
-        val ui = rememberUiMetrics()
-        val preferences = remember(context) {
-            context.getSharedPreferences("iptv_favorites", Context.MODE_PRIVATE)
-        }
-        var playlistUrl by remember { mutableStateOf(iptvPlaylistUrl) }
-        val scope = rememberCoroutineScope()
-
-        BackHandler { settingsOpen = false }
-
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(ui.screenPadding)
-        ) {
-            AdaptiveLogo(Modifier.align(Alignment.CenterHorizontally))
-            Spacer(modifier = Modifier.height(12.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("Settings", style = MaterialTheme.typography.headlineMedium)
-                TextButton(onClick = { settingsOpen = false }) {
-                    Text("Home")
-                }
-            }
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(ui.cardPadding)) {
-                    Text("IPTV playlist", style = MaterialTheme.typography.titleLarge)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        "Change the M3U source and load channels directly in K- Univese.",
-                        color = Color(0xFFB9C2D0)
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = playlistUrl,
-                        onValueChange = { playlistUrl = it },
-                        label = { Text("M3U playlist URL") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = {
-                                val trimmedUrl = playlistUrl.trim()
-                                iptvPlaylistUrl = trimmedUrl
-                                preferences.edit().putString("playlist_url", trimmedUrl).apply()
-                                scope.launch { loadIptvPlaylist(trimmedUrl) }
-                            },
-                            enabled = !iptvLoading,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(if (iptvLoading) "Loading…" else "Save & load")
-                        }
-                        TextButton(
-                            onClick = {
-                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE)
-                                    as? android.content.ClipboardManager
-                                clipboard?.setPrimaryClip(
-                                    android.content.ClipData.newPlainText("IPTV playlist", playlistUrl)
-                                )
-                            },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Copy link")
-                        }
-                    }
-                    if (iptvError.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Text(iptvError, color = Color(0xFFFF6B84))
-                    }
-                    if (!iptvLoading && iptvChannels.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Text(
-                            iptvChannels.size.toString() + " supported channels loaded",
-                            color = Color(0xFF13CFF0)
                         )
                     }
                 }
@@ -4327,8 +4902,8 @@ class MainActivity : ComponentActivity() {
         }
 
         DisposableEffect(player) {
-            mediaNotificationController.attach(player)
-            onDispose { mediaNotificationController.detach(player)
+            runCatching { mediaNotificationController.attach(player) }.onFailure { android.util.Log.e("KTelePlayer", "Media controls unavailable", it) }
+            onDispose { runCatching { mediaNotificationController.detach(player) }
                 player.release() }
         }
 
@@ -4444,25 +5019,61 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun openInAppBrowser(url: String, radioOnly: Boolean = false) {
-        selectedBrowserUrl = url
-        radioOnlyMode = radioOnly
+    private fun clearPrimaryScreenRoutes() {
         homeOpen = false
         menuOpen = false
         mediaHubOpen = false
-        settingsOpen = false
+        torrentHubOpen = false
+        musicBrowserOpen = false
+        malayalamRadioOpen = false
+        telegramLoginOpen = false
+        browserOpen = false
         iptvOpen = false
+    }
+
+    private fun openInAppBrowser(url: String, radioOnly: Boolean = false) {
+        clearPrimaryScreenRoutes()
+        selectedBrowserUrl = url
+        radioOnlyMode = radioOnly
+        browserOpen = true
+    }
+
+    private fun openMediaHub() {
+        clearPrimaryScreenRoutes()
+        radioOnlyMode = false
+        mediaHubOpen = true
+    }
+
+    private fun openMediaDestination(destination: String) {
+        clearPrimaryScreenRoutes()
+        radioOnlyMode = false
+        when (destination) {
+            "iptv" -> iptvOpen = true
+            "radio" -> malayalamRadioOpen = true
+            "telegram" -> telegramLoginOpen = true
+            else -> mediaHubOpen = true
+        }
+    }
+
+    private fun openBrowserHome() {
+        clearPrimaryScreenRoutes()
+        selectedBrowserUrl = null
+        radioOnlyMode = false
         browserOpen = true
     }
 
     private fun openMusicInAppBrowser() {
-        homeOpen = false
-        menuOpen = false
-        mediaHubOpen = false
-        settingsOpen = false
-        iptvOpen = false
-        browserOpen = false
+        clearPrimaryScreenRoutes()
+        selectedBrowserUrl = null
+        radioOnlyMode = false
         musicBrowserOpen = true
+    }
+
+    private fun openTorrentHub() {
+        clearPrimaryScreenRoutes()
+        selectedBrowserUrl = null
+        radioOnlyMode = false
+        torrentHubOpen = true
     }
 
 
@@ -4501,6 +5112,15 @@ class MainActivity : ComponentActivity() {
            var showPlayerMenu by remember { mutableStateOf(false) }
            val browseSearchFocusRequester = remember { FocusRequester() }
           var musicWebView by remember { mutableStateOf<WebView?>(null) }
+          var musicRendererGone by remember { mutableStateOf(false) }
+          var musicTab by remember { mutableStateOf("home") }
+          var homeSpeedSongs by remember { mutableStateOf<List<KUniverseSong>>(emptyList()) }
+          var homeSuggestedSongs by remember { mutableStateOf<List<KUniverseSong>>(emptyList()) }
+          var homeSections by remember { mutableStateOf<List<MusicHomeSection>>(emptyList()) }
+          var homeArtists by remember { mutableStateOf<List<KUniverseSong>>(emptyList()) }
+          var homeLoading by remember { mutableStateOf(true) }
+          var homeLoadAttempt by remember { mutableStateOf(0) }
+          var homeMenuSongKey by remember { mutableStateOf<String?>(null) }
           val musicContext = LocalContext.current
           val musicScope = rememberCoroutineScope()
           val musicPlayer = remember(musicContext) {
@@ -4530,13 +5150,14 @@ class MainActivity : ComponentActivity() {
           var playNextRelatedSong: () -> Unit = {}
 
           DisposableEffect(musicPlayer) {
-              mediaNotificationController.attach(musicPlayer)
+              runCatching { mediaNotificationController.attach(musicPlayer) }.onFailure { android.util.Log.e("KTelePlayer", "Media controls unavailable", it) }
               val listener = object : Player.Listener {
                   override fun onIsPlayingChanged(playing: Boolean) { isPlaying = playing }
                   override fun onPlaybackStateChanged(state: Int) {
                       if (state == Player.STATE_READY) {
                           isLoadingSong = false
                           playbackDurationMs = musicPlayer.duration.coerceAtLeast(0L)
+                          playbackError = null
                       } else if (state == Player.STATE_ENDED) {
                           when (repeatMode) {
                               Player.REPEAT_MODE_ONE -> {
@@ -4551,7 +5172,7 @@ class MainActivity : ComponentActivity() {
                       if (qualityFallbackIndex + 1 < qualityFallbackUrls.size) {
                           qualityFallbackIndex += 1
                           isLoadingSong = true
-                          playbackError = "Trying another audio quality…"
+                          playbackError = "Trying another audio qualityâ¦"
                           musicPlayer.setMediaItem(
                               buildMusicMediaItem(selectedSong, qualityFallbackUrls[qualityFallbackIndex])
                           )
@@ -4560,14 +5181,18 @@ class MainActivity : ComponentActivity() {
                       } else {
                           isLoadingSong = false
                           isPlaying = false
-                          playbackError = "This song could not be played right now (${error.errorCodeName})."
+                          val cause = generateSequence(error as Throwable?) { it.cause }
+                              .mapNotNull { it.message?.takeIf(String::isNotBlank) }
+                              .firstOrNull()
+                          playbackError = "Playback failed (${error.errorCodeName})" +
+                              if (cause.isNullOrBlank()) "." else ": $cause"
                       }
                   }
               }
               musicPlayer.addListener(listener)
               onDispose {
                   musicPlayer.removeListener(listener)
-                  mediaNotificationController.detach(musicPlayer)
+                  runCatching { mediaNotificationController.detach(musicPlayer) }
                   musicPlayer.release()
               }
           }
@@ -4634,6 +5259,7 @@ class MainActivity : ComponentActivity() {
                }
 
                if (queryOverride != null) browseSearchQuery = query
+               musicTab = "search"
                browseSearchSubmitted = true
                browseSearchLoading = true
                browseSearchMessage = null
@@ -4654,6 +5280,7 @@ class MainActivity : ComponentActivity() {
 
            fun openSong(song: KUniverseSong) {
                if (song.resultType != "song") {
+                   musicTab = "search"
                    browseSearchQuery = song.title
                    browseSearchSubmitted = true
                    browseSearchLoading = true
@@ -4708,6 +5335,7 @@ class MainActivity : ComponentActivity() {
           fun togglePlayback() {
               if (isLoadingSong) return
               if (musicPlayer.mediaItemCount == 0) openSong(selectedSong)
+              else if (musicPlayer.playbackState == Player.STATE_IDLE) openSong(selectedSong.copy(streamUrl = null))
               else if (musicPlayer.playbackState == Player.STATE_ENDED) {
                   musicPlayer.seekTo(0L)
                   musicPlayer.play()
@@ -4779,6 +5407,7 @@ class MainActivity : ComponentActivity() {
 
           BackHandler {
               when {
+                  musicMode == "browse" && musicTab != "home" -> musicTab = "home"
                   musicMode == "browse" && musicWebView?.canGoBack() == true -> musicWebView?.goBack()
                   musicMode == "now" -> musicMode = "browse"
                   else -> closeMusicBrowser()
@@ -4845,6 +5474,51 @@ class MainActivity : ComponentActivity() {
               lyricsLoading = false
           }
 
+          LaunchedEffect(homeLoadAttempt) {
+              homeLoading = true
+              val homeData = withContext(Dispatchers.IO) {
+                  coroutineScope {
+                      val latestMalayalam = async { loadMusicHomeSongs("latest malayalam songs", 24) }
+                      val latestTamil = async { loadMusicHomeSongs("latest tamil songs", 12) }
+                      val malayalamHits = async { loadMusicHomeSongs("malayalam hits", 20) }
+                      val tamilHits = async { loadMusicHomeSongs("tamil hits", 20) }
+                      val topTracks = async { loadMusicHomeSongs("top tracks tamil", 12) }
+                      val sadMelodies = async { loadMusicHomeSongs("sad melodies tamil", 12) }
+                      val tamilTrending = async { loadMusicHomeSongs("tamil hits", 12) }
+                      val artistsDeferred = listOf(
+                          "Harris Jayaraj",
+                          "Ilaiyaraaja",
+                          "A.R. Rahman",
+                          "Anirudh Ravichander",
+                          "K.J. Yesudas",
+                          "Sushin Shyam"
+                      ).map { name -> async { loadMusicHomeArtist(name) } }
+
+                      val latest = latestMalayalam.await()
+                      val tamil = latestTamil.await()
+                      val speedList = (latest.take(18) + tamil.take(9))
+                          .distinctBy { musicSongKey(it) }
+                      val hits = malayalamHits.await() + tamilHits.await()
+                      val used = speedList.map { musicSongKey(it) }.toSet()
+                      val suggestedList = hits.filterNot { musicSongKey(it) in used }
+                          .distinctBy { musicSongKey(it) }.take(20)
+                      val sectionList = listOf(
+                          MusicHomeSection("Top Tracks", "top tracks tamil", topTracks.await()),
+                          MusicHomeSection("Sad Melodies", "sad melodies tamil", sadMelodies.await()),
+                          MusicHomeSection("Tamil Hits", "tamil hits", tamilTrending.await())
+                      )
+                      val artistList = artistsDeferred.mapNotNull { it.await() }
+                          .distinctBy { it.sourceId ?: it.title }
+                      MusicHomeData(speedList, suggestedList, sectionList, artistList)
+                  }
+              }
+              homeSpeedSongs = homeData.speedSongs
+              homeSuggestedSongs = homeData.suggestedSongs
+              homeSections = homeData.sections
+              homeArtists = homeData.artists
+              homeLoading = false
+          }
+
           when (musicMode) {
               "now" -> {
                   val progressFraction = if (playbackDurationMs > 0L) {
@@ -4852,7 +5526,7 @@ class MainActivity : ComponentActivity() {
                   } else 0f
                   Column(modifier = Modifier.fillMaxSize().background(Color(0xFF0B2818))) {
                       Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                          TextButton(onClick = { musicMode = "browse" }) { Text("‹", color = Color.White, fontSize = 32.sp) }
+                          TextButton(onClick = { musicMode = "browse" }) { Text("â¹", color = Color.White, fontSize = 32.sp) }
                           AppLogo(
                               modifier = Modifier
                                   .size(42.dp)
@@ -4864,7 +5538,7 @@ class MainActivity : ComponentActivity() {
                                   onClick = { showPlayerMenu = !showPlayerMenu },
                                   contentPadding = PaddingValues(0.dp)
                               ) {
-                                  Text("⋮", color = Color.White, fontSize = 26.sp)
+                                  Text("â®", color = Color.White, fontSize = 26.sp)
                               }
                               DropdownMenu(
                                   expanded = showPlayerMenu,
@@ -4927,7 +5601,7 @@ class MainActivity : ComponentActivity() {
                                   contentPadding = PaddingValues(0.dp)
                               ) {
                                   Text(
-                                      if (likedSongItems.any { musicSongKey(it) == musicSongKey(selectedSong) }) "♥" else "♡",
+                                      if (likedSongItems.any { musicSongKey(it) == musicSongKey(selectedSong) }) "â¥" else "â¡",
                                       color = if (likedSongItems.any { musicSongKey(it) == musicSongKey(selectedSong) }) {
                                           Color(0xFFFF2045)
                                       } else {
@@ -4936,6 +5610,11 @@ class MainActivity : ComponentActivity() {
                                       fontSize = 28.sp
                                   )
                               }
+                          }
+                          when {
+                              isLoadingSong -> Text("Loading audioâ¦", color = Color(0xFFB8C7BC), fontSize = 12.sp)
+                              playbackError != null -> Text(playbackError.orEmpty(), color = Color(0xFFFFA6B2), fontSize = 12.sp)
+                              playbackDurationMs > 0L && !isPlaying -> Text("Ready â tap Play to start audio", color = Color(0xFFB8C7BC), fontSize = 12.sp)
                           }
                           Spacer(modifier = Modifier.height(18.dp))
                           Slider(
@@ -4984,7 +5663,7 @@ class MainActivity : ComponentActivity() {
                                   }
                               ) {
                                   Text(
-                                      "↝",
+                                      "â",
                                       color = if (shuffleEnabled) Color(0xFF8CF5A7) else Color.White,
                                       fontSize = 28.sp
                                   )
@@ -4992,7 +5671,7 @@ class MainActivity : ComponentActivity() {
                               TextButton(
                                   onClick = { playAdjacentSong(-1) },
                                   enabled = !isLoadingSong
-                              ) { Text("|‹", color = Color.White, fontSize = 25.sp) }
+                              ) { Text("|â¹", color = Color.White, fontSize = 25.sp) }
                               Button(
                                   onClick = { togglePlayback() },
                                   enabled = !isLoadingSong,
@@ -5000,11 +5679,11 @@ class MainActivity : ComponentActivity() {
                                   shape = RoundedCornerShape(50.dp),
                                   contentPadding = PaddingValues(0.dp),
                                   colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black)
-                              ) { Text(if (isPlaying) "Ⅱ" else "▶", fontSize = 27.sp) }
+                              ) { Text(if (isPlaying) "â¡" else "â¶", fontSize = 27.sp) }
                               TextButton(
                                   onClick = { playAdjacentSong(1) },
                                   enabled = !isLoadingSong
-                              ) { Text("›|", color = Color.White, fontSize = 25.sp) }
+                              ) { Text("âº|", color = Color.White, fontSize = 25.sp) }
                               TextButton(
                                   onClick = {
                                       repeatMode = when (repeatMode) {
@@ -5019,10 +5698,34 @@ class MainActivity : ComponentActivity() {
                                   }
                               ) {
                                   Text(
-                                      if (repeatMode == Player.REPEAT_MODE_ONE) "1↻" else "⊖",
+                                      if (repeatMode == Player.REPEAT_MODE_ONE) "1â»" else "â",
                                       color = if (repeatMode == Player.REPEAT_MODE_OFF) Color.White else Color(0xFF8CF5A7),
                                       fontSize = 26.sp
                                   )
+                              }
+                          }
+                          playbackError?.let { error ->
+                              Card(
+                                  modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                                  colors = androidx.compose.material3.CardDefaults.cardColors(
+                                      containerColor = Color(0xFF3A2026)
+                                  )
+                              ) {
+                                  Row(
+                                      modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                                      verticalAlignment = Alignment.CenterVertically
+                                  ) {
+                                      Text(
+                                          error,
+                                          color = Color(0xFFFFC9CF),
+                                          fontSize = 12.sp,
+                                          modifier = Modifier.weight(1f)
+                                      )
+                                      TextButton(
+                                          onClick = { openSong(selectedSong.copy(streamUrl = null)) },
+                                          enabled = !isLoadingSong
+                                      ) { Text("Retry", color = Color.White) }
+                                  }
                               }
                           }
                           Spacer(modifier = Modifier.height(18.dp))
@@ -5037,7 +5740,7 @@ class MainActivity : ComponentActivity() {
                                       fontWeight = FontWeight.Bold,
                                       letterSpacing = 1.sp
                                   )
-                                  Text(if (lyricsVisible) "⌃" else "⌄", color = Color.White, fontSize = 24.sp)
+                                  Text(if (lyricsVisible) "â" else "â", color = Color.White, fontSize = 24.sp)
                               }
                           }
                           if (lyricsVisible) {
@@ -5085,9 +5788,9 @@ class MainActivity : ComponentActivity() {
                           }
                       }
                       Row(modifier = Modifier.fillMaxWidth().background(Color(0xFF123A23)).padding(vertical = 5.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                          TextButton(onClick = { musicWebView?.stopLoading(); musicMode = "browse" }) { Text("⌕  Browse", color = Color(0xFF8CF5A7), fontSize = 12.sp) }
-                          TextButton(onClick = { libraryTab = "liked"; musicMode = "library" }) { Text("♥  Library", color = Color(0xFFBDBDBD), fontSize = 12.sp) }
-                          TextButton(onClick = { closeMusicBrowser() }) { Text("‹  Media", color = Color(0xFFBDBDBD), fontSize = 12.sp) }
+                          TextButton(onClick = { musicWebView?.stopLoading(); musicMode = "browse" }) { Text("â  Browse", color = Color(0xFF8CF5A7), fontSize = 12.sp) }
+                          TextButton(onClick = { libraryTab = "liked"; musicMode = "library" }) { Text("â¥  Library", color = Color(0xFFBDBDBD), fontSize = 12.sp) }
+                          TextButton(onClick = { closeMusicBrowser() }) { Text("â¹  Media", color = Color(0xFFBDBDBD), fontSize = 12.sp) }
                       }
                   }
               }
@@ -5103,7 +5806,7 @@ class MainActivity : ComponentActivity() {
                           verticalAlignment = Alignment.CenterVertically
                       ) {
                           TextButton(onClick = { musicMode = "browse" }) {
-                              Text("‹", color = Color.White, fontSize = 30.sp)
+                              Text("â¹", color = Color.White, fontSize = 30.sp)
                           }
                           Text(
                               "Music Library",
@@ -5127,7 +5830,7 @@ class MainActivity : ComponentActivity() {
                                   RoundedCornerShape(16.dp)
                               )
                           ) {
-                              Text("♥ Liked Songs", color = Color(0xFF8CF5A7), fontSize = 12.sp)
+                              Text("â¥ Liked Songs", color = Color(0xFF8CF5A7), fontSize = 12.sp)
                           }
                           TextButton(
                               onClick = { libraryTab = "downloads" },
@@ -5137,7 +5840,7 @@ class MainActivity : ComponentActivity() {
                                   RoundedCornerShape(16.dp)
                               )
                           ) {
-                              Text("↓ Downloads", color = Color(0xFF8CF5A7), fontSize = 12.sp)
+                              Text("â Downloads", color = Color(0xFF8CF5A7), fontSize = 12.sp)
                           }
                       }
                       if (librarySongs.isEmpty()) {
@@ -5147,9 +5850,9 @@ class MainActivity : ComponentActivity() {
                           ) {
                               Text(
                                   if (libraryTab == "liked") {
-                                      "No liked songs yet. Use ♥ or the ⋮ menu while playing."
+                                      "No liked songs yet. Use â¥ or the â® menu while playing."
                                   } else {
-                                      "No downloaded songs yet. Use the ⋮ menu while playing."
+                                      "No downloaded songs yet. Use the â® menu while playing."
                                   },
                                   color = Color(0xFFB4D6B8),
                                   modifier = Modifier.padding(24.dp)
@@ -5187,7 +5890,7 @@ class MainActivity : ComponentActivity() {
                                           Text(song.title, color = Color.White, fontSize = 15.sp, maxLines = 1)
                                           Text(song.artist, color = Color(0xFFB4D6B8), fontSize = 12.sp, maxLines = 1)
                                       }
-                                      Text("▶", color = Color(0xFF50E879), fontSize = 18.sp)
+                                      Text("â¶", color = Color(0xFF50E879), fontSize = 18.sp)
                                   }
                               }
                           }
@@ -5200,10 +5903,10 @@ class MainActivity : ComponentActivity() {
                           horizontalArrangement = Arrangement.SpaceEvenly
                       ) {
                           TextButton(onClick = { musicMode = "browse" }) {
-                              Text("⌕  Browse", color = Color(0xFF8CF5A7), fontSize = 12.sp)
+                              Text("â  Browse", color = Color(0xFF8CF5A7), fontSize = 12.sp)
                           }
                           TextButton(onClick = { closeMusicBrowser() }) {
-                              Text("‹  Media", color = Color(0xFFBDBDBD), fontSize = 12.sp)
+                              Text("â¹  Media", color = Color(0xFFBDBDBD), fontSize = 12.sp)
                           }
                       }
                   }
@@ -5212,13 +5915,18 @@ class MainActivity : ComponentActivity() {
               "browse" -> {
                   Column(modifier = Modifier.fillMaxSize().background(Color(0xFF080808))) {
                       Row(modifier = Modifier.fillMaxWidth().background(Color(0xFF101010)).padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                          TextButton(onClick = { closeMusicBrowser() }) { Text("‹", color = Color.White, fontSize = 30.sp) }
+                          TextButton(onClick = { closeMusicBrowser() }) { Text("â¹", color = Color.White, fontSize = 30.sp) }
                           AppLogo(modifier = Modifier.size(32.dp))
                           Text("Browse Music", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).padding(start = 10.dp))
-                           TextButton(onClick = { browseSearchFocusRequester.requestFocus() }) {
+                           TextButton(onClick = { musicTab = "search" }) {
                                Text("Search All Songs", color = Color(0xFF8CF5A7), fontSize = 11.sp)
                           }
                       }
+                      if (musicTab == "search") {
+                       LaunchedEffect(Unit) {
+                           delay(150)
+                           runCatching { browseSearchFocusRequester.requestFocus() }
+                       }
                        OutlinedTextField(
                            value = browseSearchQuery,
                            onValueChange = {
@@ -5229,7 +5937,7 @@ class MainActivity : ComponentActivity() {
                                    browseSearchMessage = null
                                }
                            },
-                           placeholder = { Text("മലയാള ഗാനങ്ങൾ ഇവിടെ ചർച്ച ചെയ്യുക") },
+                           placeholder = { Text("à´®à´²à´¯à´¾à´³ à´à´¾à´¨à´àµà´àµ¾ à´à´µà´¿à´àµ à´àµ¼à´àµà´ à´àµà´¯àµà´¯àµà´") },
                            singleLine = true,
                            modifier = Modifier
                                .fillMaxWidth()
@@ -5271,7 +5979,39 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
-                       if (browseSearchSubmitted) {
+                      }
+                       if (musicTab == "home") {
+                           MusicHomeContent(
+                               speedSongs = homeSpeedSongs,
+                               suggestedSongs = homeSuggestedSongs,
+                               sections = homeSections,
+                               artists = homeArtists,
+                               loading = homeLoading,
+                               menuSongKey = homeMenuSongKey,
+                               songKey = { musicSongKey(it) },
+                               isLiked = { song -> likedSongItems.any { musicSongKey(it) == musicSongKey(song) } },
+                               onMenuChange = { homeMenuSongKey = it },
+                               onPlay = { song, list ->
+                                   musicQueue = list
+                                   openSong(song)
+                               },
+                               onToggleLike = { toggleLikedSong(it) },
+                               onShowMore = { section ->
+                                   browseSearchQuery = section.query
+                                   searchAllSongs(section.query)
+                               },
+                               onArtistClick = { artist -> openSong(artist) },
+                               onShowAllArtists = { musicTab = "artists" },
+                               onRetry = { homeLoadAttempt += 1 },
+                               modifier = Modifier.fillMaxWidth().weight(1f)
+                           )
+                       } else if (musicTab == "artists") {
+                           MusicArtistsContent(
+                               artists = homeArtists,
+                               onArtistClick = { artist -> openSong(artist) },
+                               modifier = Modifier.fillMaxWidth().weight(1f)
+                           )
+                       } else if (browseSearchSubmitted) {
                            if (browseSearchLoading) {
                                Box(
                                    modifier = Modifier.fillMaxWidth().weight(1f),
@@ -5325,7 +6065,7 @@ class MainActivity : ComponentActivity() {
                                                     song.description ?: buildString {
                                                         append(song.resultType.uppercase())
                                                         song.language?.takeIf { it.isNotBlank() }?.let {
-                                                            append(" · ")
+                                                            append(" Â· ")
                                                             append(it.uppercase())
                                                         }
                                                     },
@@ -5334,10 +6074,29 @@ class MainActivity : ComponentActivity() {
                                                     maxLines = 1
                                                 )
                                            }
-                                           Text(if (song.resultType == "song") "▶" else "•", color = Color(0xFF50E879), fontSize = 18.sp)
+                                           Text(if (song.resultType == "song") "â¶" else "â¢", color = Color(0xFF50E879), fontSize = 18.sp)
                                        }
                                    }
                                }
+                           }
+                       } else if (musicTab == "search") {
+                           Box(
+                               modifier = Modifier.fillMaxWidth().weight(1f).padding(24.dp),
+                               contentAlignment = Alignment.Center
+                           ) {
+                               Text("Type a song, album, or artist name and tap Search.", color = Color(0xFFB4D6B8))
+                           }
+                       } else if (musicRendererGone) {
+                           Column(
+                               modifier = Modifier.fillMaxWidth().weight(1f).padding(24.dp),
+                               verticalArrangement = Arrangement.Center,
+                               horizontalAlignment = Alignment.CenterHorizontally
+                           ) {
+                               Text("The music page stopped loading.", color = Color.White)
+                               Spacer(modifier = Modifier.height(6.dp))
+                               Text("You can still search songs above, or try loading the page again.", color = Color(0xFFB4D6B8), fontSize = 12.sp)
+                               Spacer(modifier = Modifier.height(12.dp))
+                               Button(onClick = { musicRendererGone = false }) { Text("Retry") }
                            }
                        } else {
                            AndroidView(
@@ -5354,6 +6113,26 @@ class MainActivity : ComponentActivity() {
                                        settings.allowFileAccess = true
                                        webChromeClient = WebChromeClient()
                                        webViewClient = object : WebViewClient() {
+                                           // shouldInterceptRequest runs on a background thread, where
+                                           // WebView.getUrl() is not allowed (it crashes on Android 16).
+                                           @Volatile private var currentPageUrl: String = MUSIC_SITE_URL
+                                           override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                                               currentPageUrl = url
+                                               super.onPageStarted(view, url, favicon)
+                                           }
+                                           override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                                               currentPageUrl = url
+                                               super.doUpdateVisitedHistory(view, url, isReload)
+                                           }
+                                           override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                                               // Without this, Android closes the whole app when the page's renderer stops.
+                                               recordWebViewRendererGone("Music", view.url, detail)
+                                               (view.parent as? android.view.ViewGroup)?.removeView(view)
+                                               view.destroy()
+                                               if (musicWebView === view) musicWebView = null
+                                               musicRendererGone = true
+                                               return true
+                                           }
                                            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                                                val url = request.url.toString()
                                                if (!isAutoEmbedUrl(view.url?.toString().orEmpty()) &&
@@ -5371,7 +6150,7 @@ class MainActivity : ComponentActivity() {
                                                return scheme != "http" && scheme != "https"
                                            }
                                            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                                               if (!isAutoEmbedUrl(view.url?.toString().orEmpty()) &&
+                                               if (!isAutoEmbedUrl(currentPageUrl) &&
                                                     !isAutoEmbedUrl(request.url.toString()) &&
                                                     isBlockedAdRequest(request.url.toString())) {
                                                     return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
@@ -5380,7 +6159,7 @@ class MainActivity : ComponentActivity() {
                                            }
                                            @Suppress("DEPRECATION")
                                            override fun shouldInterceptRequest(view: WebView, url: String): WebResourceResponse? {
-                                               if (!isAutoEmbedUrl(view.url?.toString().orEmpty()) &&
+                                               if (!isAutoEmbedUrl(currentPageUrl) &&
                                                 !isAutoEmbedUrl(url) &&
                                                 isBlockedAdRequest(url)) return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
                                                return super.shouldInterceptRequest(view, url)
@@ -5405,9 +6184,11 @@ class MainActivity : ComponentActivity() {
                            )
                        }
                       Row(modifier = Modifier.fillMaxWidth().background(Color(0xFF123A23)).padding(vertical = 5.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                         TextButton(onClick = { musicWebView?.reload() }) { Text("⌕  Browse", color = Color.White, fontSize = 12.sp) }
-                         TextButton(onClick = { libraryTab = "liked"; musicMode = "library" }) { Text("♥  Library", color = Color(0xFF8CF5A7), fontSize = 12.sp) }
-                          TextButton(onClick = { closeMusicBrowser() }) { Text("‹  Media", color = Color(0xFFBDBDBD), fontSize = 12.sp) }
+                         TextButton(onClick = { musicTab = "home" }) { Text("â  Home", color = if (musicTab == "home") Color.White else Color(0xFF8CF5A7), fontSize = 12.sp) }
+                         TextButton(onClick = { musicTab = "search" }) { Text("â  Search", color = if (musicTab == "search") Color.White else Color(0xFF8CF5A7), fontSize = 12.sp) }
+                         TextButton(onClick = { musicTab = "artists" }) { Text("â¬  Artists", color = if (musicTab == "artists") Color.White else Color(0xFF8CF5A7), fontSize = 12.sp) }
+                         TextButton(onClick = { libraryTab = "liked"; musicMode = "library" }) { Text("â¥  Library", color = Color(0xFF8CF5A7), fontSize = 12.sp) }
+                          TextButton(onClick = { closeMusicBrowser() }) { Text("â¹  Media", color = Color(0xFFBDBDBD), fontSize = 12.sp) }
                       }
                   }
               }
@@ -5491,31 +6272,13 @@ class MainActivity : ComponentActivity() {
                 }
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Button(
-                onClick = {
-                    menuOpen = false
-                    telegramLoginOpen = true
-                }
-            ) {
-                Text("Telegram Login")
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Text(
-                text = "ടെലിഗ്രാം വീഡിയോസ് കാണുന്നതിനായി ലോഗിൻ ചെയ്യുക",
-                style = MaterialTheme.typography.bodyMedium,
-                color = Color(0xFFB9C2D0)
-            )
         }
     }
 
     @Composable
     private fun TelegramLoginScreen() {
         val ui = rememberUiMetrics()
-        var input by remember { mutableStateOf("") }
+        var input by remember(stage) { mutableStateOf("") }
 
         BackHandler {
             telegramLoginOpen = false
@@ -5580,7 +6343,7 @@ class MainActivity : ComponentActivity() {
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Text(
-                    text = "ടെലിഗ്രാം വീഡിയോസ് കാണുന്നതിനായി ലോഗിൻ ചെയ്യുക",
+                    text = "à´àµà´²à´¿à´àµà´°à´¾à´ à´µàµà´¡à´¿à´¯àµà´¸àµ à´à´¾à´£àµà´¨àµà´¨à´¤à´¿à´¨à´¾à´¯à´¿ à´²àµà´à´¿àµ» à´àµà´¯àµà´¯àµà´",
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color(0xFFB9C2D0)
                 )
@@ -5588,12 +6351,10 @@ class MainActivity : ComponentActivity() {
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Button(
-                    onClick = {
-                        submit(input)
-                        input = ""
-                    }
+                    onClick = { submit(input) },
+                    enabled = !authRequestInFlight
                 ) {
-                    Text("Next")
+                    Text(if (authRequestInFlight) "Please wait..." else "Next")
                 }
             }
 
@@ -5636,22 +6397,17 @@ class MainActivity : ComponentActivity() {
                         color = Color(0xFFB9C2D0)
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = { mediaHubOpen = false; settingsOpen = true }) {
-                        Text("Settings")
-                    }
-                    TextButton(onClick = {
-                        mediaHubOpen = false
-                        menuOpen = true
-                    }) {
-                        Text("Back")
-                    }
+                TextButton(onClick = {
+                    mediaHubOpen = false
+                    menuOpen = true
+                }) {
+                    Text("Back")
                 }
             }
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(modifier = Modifier.fillMaxWidth().clickable { openMediaDestination("iptv") }) {
                 Column(modifier = Modifier.padding(ui.cardPadding)) {
                     Text("IPTV", style = MaterialTheme.typography.titleLarge)
                     Spacer(modifier = Modifier.height(6.dp))
@@ -5662,8 +6418,7 @@ class MainActivity : ComponentActivity() {
                     Spacer(modifier = Modifier.height(14.dp))
                     Button(
                         onClick = {
-                            mediaHubOpen = false
-                            iptvOpen = true
+                            openMediaDestination("iptv")
                         }
                     ) {
                         Text("Open IPTV")
@@ -5673,7 +6428,7 @@ class MainActivity : ComponentActivity() {
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(modifier = Modifier.fillMaxWidth().clickable { openMusicInAppBrowser() }) {
                 Column(modifier = Modifier.padding(ui.cardPadding)) {
                     Text("Music", style = MaterialTheme.typography.titleLarge)
                     Spacer(modifier = Modifier.height(6.dp))
@@ -5700,12 +6455,8 @@ class MainActivity : ComponentActivity() {
                     )
                     Spacer(modifier = Modifier.height(14.dp))
                     ottMovieSources.forEach { source ->
-                        TextButton(
-                            onClick = {
-                                mediaHubOpen = false
-                                selectedBrowserUrl = source.url
-                                browserOpen = true
-                            },
+                        Button(
+                            onClick = { openInAppBrowser(source.url) },
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(source.name, modifier = Modifier.fillMaxWidth())
@@ -5716,18 +6467,17 @@ class MainActivity : ComponentActivity() {
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(modifier = Modifier.fillMaxWidth().clickable { openMediaDestination("radio") }) {
                 Column(modifier = Modifier.padding(ui.cardPadding)) {
                     Text("Malayalam Radio", style = MaterialTheme.typography.titleLarge)
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        "പേര്, ചിത്രം, Play/Pause ബട്ടൺ എന്നിവയോടെ മലയാളം റേഡിയോ കേൾക്കാം.",
+                        "à´ªàµà´°àµ, à´à´¿à´¤àµà´°à´, Play/Pause à´¬à´àµà´àµº à´à´¨àµà´¨à´¿à´µà´¯àµà´àµ à´®à´²à´¯à´¾à´³à´ à´±àµà´¡à´¿à´¯àµ à´àµàµ¾à´àµà´à´¾à´.",
                         color = Color(0xFFB9C2D0)
                     )
                     Spacer(modifier = Modifier.height(14.dp))
                     Button(onClick = {
-                        mediaHubOpen = false
-                        malayalamRadioOpen = true
+                        openMediaDestination("radio")
                     }) {
                         Text("Open Malayalam Radio")
                     }
@@ -5736,7 +6486,7 @@ class MainActivity : ComponentActivity() {
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(modifier = Modifier.fillMaxWidth().clickable { openMediaDestination("telegram") }) {
                 Column(modifier = Modifier.padding(ui.cardPadding)) {
                     Text("Telegram Videos", style = MaterialTheme.typography.titleLarge)
                     Spacer(modifier = Modifier.height(6.dp))
@@ -5747,8 +6497,7 @@ class MainActivity : ComponentActivity() {
                     Spacer(modifier = Modifier.height(14.dp))
                     Button(
                         onClick = {
-                            mediaHubOpen = false
-                            telegramLoginOpen = true
+                            openMediaDestination("telegram")
                         }
                     ) {
                         Text("Telegram Login")
@@ -5758,7 +6507,7 @@ class MainActivity : ComponentActivity() {
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(modifier = Modifier.fillMaxWidth().clickable { openTorrentHub() }) {
                 Column(modifier = Modifier.padding(ui.cardPadding)) {
                     Text("K-torr", style = MaterialTheme.typography.titleLarge)
                     Spacer(modifier = Modifier.height(6.dp))
@@ -5768,10 +6517,7 @@ class MainActivity : ComponentActivity() {
                     )
                     Spacer(modifier = Modifier.height(14.dp))
                     Button(
-                        onClick = {
-                            mediaHubOpen = false
-                            torrentHubOpen = true
-                        }
+                        onClick = { openTorrentHub() }
                     ) {
                         Text("Open K-torr")
                     }
@@ -5779,7 +6525,7 @@ class MainActivity : ComponentActivity() {
             }
 
             Spacer(modifier = Modifier.height(16.dp))
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(modifier = Modifier.fillMaxWidth().clickable { openBrowserHome() }) {
                 Column(modifier = Modifier.padding(ui.cardPadding)) {
                     Text("Torrent Video Browser", style = MaterialTheme.typography.titleLarge)
                     Spacer(modifier = Modifier.height(6.dp))
@@ -5789,11 +6535,7 @@ class MainActivity : ComponentActivity() {
                     )
                     Spacer(modifier = Modifier.height(14.dp))
                     Button(
-                        onClick = {
-                            mediaHubOpen = false
-                            selectedBrowserUrl = null
-                            browserOpen = true
-                        }
+                        onClick = { openBrowserHome() }
                     ) {
                         Text("Torrent Video Browser")
                     }
@@ -5888,6 +6630,7 @@ class MainActivity : ComponentActivity() {
         val initialUrl = selectedBrowserUrl ?: "https://www.google.com"
         var urlText by remember(initialUrl) { mutableStateOf(initialUrl) }
         var searchQuery by remember { mutableStateOf("") }
+        var pageError by remember(initialUrl) { mutableStateOf<String?>(null) }
         var browserStartUrl by remember(initialUrl) { mutableStateOf(initialUrl) }
         var browserHome by remember(initialUrl) { mutableStateOf(selectedBrowserUrl == null) }
         var browserView by remember { mutableStateOf<WebView?>(null) }
@@ -6010,8 +6753,7 @@ class MainActivity : ComponentActivity() {
                 urlText = initialUrl
             } else {
                 selectedBrowserUrl = null
-                radioOnlyMode = false
-                browserOpen = false
+                openMediaHub()
             }
         }
 
@@ -6056,7 +6798,7 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("🔖  Bookmarks", style = MaterialTheme.typography.titleMedium)
+                                Text("ð  Bookmarks", style = MaterialTheme.typography.titleMedium)
                                 Spacer(modifier = Modifier.weight(1f))
                                 Text(bookmarks.size.toString(), color = Color(0xFF13CFF0))
                             }
@@ -6116,6 +6858,25 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                if (pageError != null) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                        Text(pageError.orEmpty(), color = MaterialTheme.colorScheme.error)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = { pageError = null; browserView?.reload() }) {
+                                Text("Retry")
+                            }
+                            TextButton(onClick = {
+                                runCatching {
+                                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(urlText)))
+                                }.onFailure { pageError = "No external browser is available." }
+                            }) {
+                                Text("Open in browser")
+                            }
+                            TextButton(onClick = { openMediaHub() }) { Text("Back to Media") }
+                        }
+                    }
+                }
+
                 AndroidView(
                 factory = { viewContext ->
                     WebView(viewContext).apply {
@@ -6151,6 +6912,52 @@ class MainActivity : ComponentActivity() {
                             showTorrentSource(url, assumeTorrent = isTorrentDownload)
                         }
                         webViewClient = object : WebViewClient() {
+                            // shouldInterceptRequest runs on a background thread, where
+                            // WebView.getUrl() is not allowed (it crashes on Android 16).
+                            @Volatile private var currentPageUrl: String = ""
+
+                            override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                                currentPageUrl = url
+                                super.doUpdateVisitedHistory(view, url, isReload)
+                            }
+
+                            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                                // Keep the app open if the website's renderer stops.
+                                recordWebViewRendererGone("Browser", view.url, detail)
+                                pageError = "This page stopped working. Go back to Media and open it again."
+                                (view.parent as? android.view.ViewGroup)?.removeView(view)
+                                view.destroy()
+                                return true
+                            }
+
+                            override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                                currentPageUrl = url
+                                pageError = null
+                                super.onPageStarted(view, url, favicon)
+                            }
+
+                            override fun onReceivedError(
+                                view: WebView,
+                                request: WebResourceRequest,
+                                error: WebResourceError
+                            ) {
+                                if (request.isForMainFrame) {
+                                    pageError = "Could not load this page. Check your connection and try again."
+                                }
+                                super.onReceivedError(view, request, error)
+                            }
+
+                            override fun onReceivedHttpError(
+                                view: WebView,
+                                request: WebResourceRequest,
+                                errorResponse: WebResourceResponse
+                            ) {
+                                if (request.isForMainFrame) {
+                                    pageError = "The server returned HTTP " + errorResponse.statusCode + ". Try again or open in your browser."
+                                }
+                                super.onReceivedHttpError(view, request, errorResponse)
+                            }
+
                             override fun shouldOverrideUrlLoading(
                                 view: WebView,
                                 request: WebResourceRequest
@@ -6188,7 +6995,7 @@ class MainActivity : ComponentActivity() {
                                 request: WebResourceRequest
                             ): WebResourceResponse? {
                                 val url = request.url.toString()
-                                if (!isAutoEmbedUrl(view.url?.toString().orEmpty()) &&
+                                if (!isAutoEmbedUrl(currentPageUrl) &&
                                     !isAutoEmbedUrl(url) &&
                                     isBlockedAdRequest(url)) {
                                     return WebResourceResponse(
@@ -6208,7 +7015,7 @@ class MainActivity : ComponentActivity() {
                                 view: WebView,
                                 url: String
                             ): WebResourceResponse? {
-                                if (!isAutoEmbedUrl(view.url?.toString().orEmpty()) &&
+                                if (!isAutoEmbedUrl(currentPageUrl) &&
                                     !isAutoEmbedUrl(url) &&
                                     isBlockedAdRequest(url)) {
                                     return WebResourceResponse(
@@ -6254,7 +7061,7 @@ class MainActivity : ComponentActivity() {
     @Composable
         private fun ListScreen() {
             val ui = rememberUiMetrics()
-            var input by remember {
+            var input by remember(stage) {
                 mutableStateOf("")
             }
 
@@ -6303,7 +7110,7 @@ class MainActivity : ComponentActivity() {
 
                         if (current == null) {
                             MediaPlayButton(
-                                onClick = { mediaHubOpen = true }
+                                onClick = { openMediaHub() }
                             )
 
                             Spacer(modifier = Modifier.height(12.dp))
@@ -6398,7 +7205,7 @@ class MainActivity : ComponentActivity() {
                         }
 
                         MediaPlayButton(
-                            onClick = { mediaHubOpen = true }
+                            onClick = { openMediaHub() }
                         )
 
                         Spacer(
@@ -6417,12 +7224,10 @@ class MainActivity : ComponentActivity() {
                         )
 
                         Button(
-                            onClick = {
-                                submit(input)
-                                input = ""
-                            }
+                            onClick = { submit(input) },
+                            enabled = !authRequestInFlight
                         ) {
-                            Text("Next")
+                            Text(if (authRequestInFlight) "Please wait..." else "Next")
                         }
                     }
                 }
