@@ -6294,24 +6294,6 @@ class MainActivity : ComponentActivity() {
                 }
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Button(
-                onClick = {
-                    menuOpen = false
-                    telegramLoginOpen = true
-                }
-            ) {
-                Text("Telegram Login")
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Text(
-                text = "ടെലിഗ്രാം വീഡിയോസ് കാണുന്നതിനായി ലോഗിൻ ചെയ്യുക",
-                style = MaterialTheme.typography.bodyMedium,
-                color = Color(0xFFB9C2D0)
-            )
         }
     }
 
