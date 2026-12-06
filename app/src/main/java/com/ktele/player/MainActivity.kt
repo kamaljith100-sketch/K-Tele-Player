@@ -4796,21 +4796,13 @@ class MainActivity : ComponentActivity() {
             }
 
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Button(
+                    onClick = {
+                        selectRadioCategory(if (radioCategory == "Tamil") "Malayalam" else "Tamil")
+                    },
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    listOf("Malayalam", "Tamil").forEach { category ->
-                        if (radioCategory == category) {
-                            Button(onClick = { selectRadioCategory(category) }) {
-                                Text(category)
-                            }
-                        } else {
-                            TextButton(onClick = { selectRadioCategory(category) }) {
-                                Text(category)
-                            }
-                        }
-                    }
+                    Text(if (radioCategory == "Tamil") "Open Malayalam Radio" else "Open Tamil Radio")
                 }
             }
 
