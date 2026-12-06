@@ -1964,9 +1964,9 @@ private const val VIDEO_REBUFFER_BUFFER_MS = 2_500
 private const val TORRENT_MIN_BUFFER_MS = 30_000
 private const val TORRENT_MAX_BUFFER_MS = 60_000
 private const val TORRENT_START_BUFFER_MS = 1_500
-private const val TORRENT_REBUFFER_BUFFER_MS = 3_000
+private const val TORRENT_REBUFFER_BUFFER_MS = 5_000
 private const val FALLBACK_START_COUNTDOWN_SECONDS = 3L
-private const val TORRENT_PREPARE_BYTES = 1024L * 1024L
+private const val TORRENT_PREPARE_BYTES = 768L * 1024L
 
 // Use a small first range for quick startup, then larger ranges for throughput.
 private const val TELEGRAM_STREAM_INITIAL_CHUNK_BYTES = 256L * 1024L
@@ -3074,8 +3074,8 @@ class MainActivity : ComponentActivity() {
             val options = TorrentOptions.Builder()
                 .saveLocation(saveDirectory)
                 .removeFilesAfterStop(false)
-                .maxConnections(500)
-                .maxActiveDHT(200)
+                .maxConnections(150)
+                .maxActiveDHT(100)
                 // Start playback after a small initial buffer. TorrentDataSource
                 // will request the following pieces as ExoPlayer advances.
                 .prepareSize(TORRENT_PREPARE_BYTES)
@@ -3782,7 +3782,9 @@ class MainActivity : ComponentActivity() {
         var error by remember {
             mutableStateOf("")
         }
-        var qualityOverlayVisible by remember(item.fileId) { mutableStateOf(true) }
+        var qualityOverlayVisible by remember(item.fileId) { mutableStateOf(false) }
+        var playbackHasStarted by remember(item.fileId, item.localPath, item.torrent) { mutableStateOf(false) }
+        var playerView by remember(item.fileId, item.localPath, item.torrent) { mutableStateOf<PlayerView?>(null) }
         var activeVideoQuality by remember(item.fileId) { mutableStateOf(item.videoQuality) }
         var activeAudioQuality by remember(item.fileId) { mutableStateOf(item.audioQualities.joinToString(" · ")) }
 
@@ -3966,7 +3968,6 @@ class MainActivity : ComponentActivity() {
             var bufferedMsPerWallMs = 0.0
             var hasBufferRate = false
             var lastBufferProgressTimeMs = previousSampleTimeMs
-            var hasStartedPlayback = false
             var bufferingStartedAtMs = previousSampleTimeMs
             var wasBuffering = false
 
@@ -4010,7 +4011,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 if (currentState == Player.STATE_READY && player.playWhenReady) {
-                    hasStartedPlayback = true
+                    playbackHasStarted = true
                 }
 
                 playbackState = currentState
@@ -4041,7 +4042,7 @@ class MainActivity : ComponentActivity() {
                     val detected = listOf(codec, channels).filter { it.isNotBlank() }.distinct().joinToString(" · ")
                     if (detected.isNotBlank()) activeAudioQuality = detected
                 }
-                if (isVideoPlaying) {
+                if (playbackHasStarted) {
                     showSubtitleColorOptions = false
                 }
                 estimatedStartSeconds =
@@ -4049,7 +4050,7 @@ class MainActivity : ComponentActivity() {
                         null
                     } else {
                         val targetBufferedMs =
-                            if (hasStartedPlayback) {
+                            if (playbackHasStarted) {
                                 VIDEO_REBUFFER_BUFFER_MS.toLong()
                             } else {
                                 VIDEO_START_BUFFER_MS.toLong()
@@ -4092,6 +4093,13 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        LaunchedEffect(player, playerView, playbackHasStarted) {
+            if (playbackHasStarted) {
+                playerView?.hideController()
+                qualityOverlayVisible = false
+            }
+        }
+
         BackHandler {
             playing = null
         }
@@ -4099,24 +4107,29 @@ class MainActivity : ComponentActivity() {
         Box(
             modifier = Modifier.fillMaxSize()
         ) {
-            AppLogo(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(16.dp)
-                    .size(72.dp)
-            )
+            if (!playbackHasStarted) {
+                AppLogo(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(16.dp)
+                        .size(72.dp)
+                )
+            }
 
             AndroidView(
                 factory = { viewContext ->
                     PlayerView(viewContext).apply {
+                        playerView = this
                         this.player = player
                         subtitleView?.setStyle(
                             subtitleCaptionStyle(selectedSubtitlePreset.color.toInt())
                         )
                         keepScreenOn = true
                         useController = true
+                        controllerShowTimeoutMs = 2_500
+                        controllerAutoShow = false
                         setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
-                            qualityOverlayVisible = visibility == View.VISIBLE
+                            qualityOverlayVisible = playbackHasStarted && visibility == View.VISIBLE
                         })
                         resizeMode =
                             AspectRatioFrameLayout.RESIZE_MODE_ZOOM
@@ -4156,7 +4169,7 @@ class MainActivity : ComponentActivity() {
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (!isVideoPlaying) {
+                if (item.torrent == null && !playbackHasStarted) {
                     Button(
                         onClick = {
                             showSubtitleColorOptions = !showSubtitleColorOptions
