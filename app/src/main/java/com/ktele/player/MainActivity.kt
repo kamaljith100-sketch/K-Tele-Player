@@ -1953,8 +1953,7 @@ data class VideoItem(
     val localPath: String? = null,
     val torrent: Torrent? = null,
     val videoQuality: String = "",
-    val audioQualities: List<String> = emptyList(),
-    val torrentSourceUrl: String? = null
+    val audioQualities: List<String> = emptyList()
 )
 
 // Keep player startup and rebuffer thresholds explicit.
@@ -1967,7 +1966,7 @@ private const val TORRENT_MAX_BUFFER_MS = 60_000
 private const val TORRENT_START_BUFFER_MS = 1_500
 private const val TORRENT_REBUFFER_BUFFER_MS = 5_000
 private const val FALLBACK_START_COUNTDOWN_SECONDS = 3L
-private const val TORRENT_PREPARE_BYTES = 1024L * 1024L
+private const val TORRENT_PREPARE_BYTES = 2L * 1024L * 1024L
 
 // Use a small first range for quick startup, then larger ranges for throughput.
 private const val TELEGRAM_STREAM_INITIAL_CHUNK_BYTES = 256L * 1024L
@@ -3128,8 +3127,7 @@ class MainActivity : ComponentActivity() {
                                     localPath = videoFile.absolutePath,
                                     torrent = readyTorrent,
                                     videoQuality = torrentSourceVideoQuality,
-                                    audioQualities = torrentSourceAudioQualities,
-                                    torrentSourceUrl = torrentSourceUrl
+                                    audioQualities = torrentSourceAudioQualities
                                 )
                                 torrentSourceUrl = null
                             } else {
@@ -3713,8 +3711,7 @@ class MainActivity : ComponentActivity() {
                             stremioCatalogOpen = false
                             mediaHubOpen = true
                         },
-                        onPlay = { source -> openMagnetWithExternalPlayer(source) },
-                        onInAppPlay = { source ->
+                        onPlay = { source ->
                             showTorrentSource(
                                 rawUrl = source.magnet,
                                 assumeTorrent = true,
@@ -3928,7 +3925,7 @@ class MainActivity : ComponentActivity() {
                     ) {
                         val decoderFailed = exception.errorCodeName == "ERROR_CODE_DECODING_FAILED"
                         error = if (decoderFailed) {
-                            "This video's codec failed on this device. Open it in Magnet Player or choose a 1080p/720p source."
+                            "This release's codec could not be decoded in-app. Choose a 1080p/720p source or try another release."
                         } else {
                             "Playback error: " +
                                 exception.errorCodeName +
@@ -4247,15 +4244,9 @@ class MainActivity : ComponentActivity() {
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(text = error)
-                    val magnetUrl = item.torrentSourceUrl
-                    if (error.contains("codec", ignoreCase = true) &&
-                        magnetUrl?.startsWith("magnet:", ignoreCase = true) == true
-                    ) {
-                        Button(onClick = {
-                            player.pause()
-                            openMagnetLinkExternally(magnetUrl)
-                        }) {
-                            Text("Open in Magnet Player")
+                    if (error.contains("codec", ignoreCase = true)) {
+                        Button(onClick = { playing = null }) {
+                            Text("Choose another source")
                         }
                     }
                 }
@@ -5415,34 +5406,9 @@ class MainActivity : ComponentActivity() {
         stremioCatalogOpen = true
     }
 
-    private fun openMagnetWithExternalPlayer(source: StremioPlaybackSource) {
-        try {
-            val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(source.magnet))
-            startActivity(Intent.createChooser(viewIntent, "Choose Magnet Player"))
-        } catch (exception: Exception) {
-            showTorrentSource(
-                rawUrl = source.magnet,
-                assumeTorrent = true,
-                titleOverride = source.title,
-                videoQuality = source.videoQuality,
-                audioQualities = source.audioQualities
-            )
-            torrentError = "No external app handles magnet links. Use built-in Play or install Magnet Player."
-        }
-    }
+    
 
-    private fun openMagnetLinkExternally(magnetUrl: String) {
-        try {
-            val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(magnetUrl))
-            startActivity(Intent.createChooser(viewIntent, "Choose Magnet Player"))
-        } catch (exception: Exception) {
-            android.widget.Toast.makeText(
-                this,
-                "No compatible app can open this magnet link.",
-                android.widget.Toast.LENGTH_LONG
-            ).show()
-        }
-    }
+    
 
 
       @Composable
