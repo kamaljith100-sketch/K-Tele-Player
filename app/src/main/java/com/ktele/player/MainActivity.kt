@@ -5489,14 +5489,14 @@ class MainActivity : ComponentActivity() {
           LaunchedEffect(homeLoadAttempt) {
               homeLoading = true
               val homeData = withContext(Dispatchers.IO) {
-                  kotlinx.coroutines.coroutineScope {
-                      val latestMalayalam = kotlinx.coroutines.async { loadMusicHomeSongs("latest malayalam songs", 24) }
-                      val latestTamil = kotlinx.coroutines.async { loadMusicHomeSongs("latest tamil songs", 12) }
-                      val malayalamHits = kotlinx.coroutines.async { loadMusicHomeSongs("malayalam hits", 20) }
-                      val tamilHits = kotlinx.coroutines.async { loadMusicHomeSongs("tamil hits", 20) }
-                      val topTracks = kotlinx.coroutines.async { loadMusicHomeSongs("top tracks tamil", 12) }
-                      val sadMelodies = kotlinx.coroutines.async { loadMusicHomeSongs("sad melodies tamil", 12) }
-                      val tamilTrending = kotlinx.coroutines.async { loadMusicHomeSongs("tamil hits", 12) }
+                  coroutineScope {
+                      val latestMalayalam = async { loadMusicHomeSongs("latest malayalam songs", 24) }
+                      val latestTamil = async { loadMusicHomeSongs("latest tamil songs", 12) }
+                      val malayalamHits = async { loadMusicHomeSongs("malayalam hits", 20) }
+                      val tamilHits = async { loadMusicHomeSongs("tamil hits", 20) }
+                      val topTracks = async { loadMusicHomeSongs("top tracks tamil", 12) }
+                      val sadMelodies = async { loadMusicHomeSongs("sad melodies tamil", 12) }
+                      val tamilTrending = async { loadMusicHomeSongs("tamil hits", 12) }
                       val artistsDeferred = listOf(
                           "Harris Jayaraj",
                           "Ilaiyaraaja",
@@ -5504,7 +5504,7 @@ class MainActivity : ComponentActivity() {
                           "Anirudh Ravichander",
                           "K.J. Yesudas",
                           "Sushin Shyam"
-                      ).map { name -> kotlinx.coroutines.async { loadMusicHomeArtist(name) } }
+                      ).map { name -> async { loadMusicHomeArtist(name) } }
 
                       val latest = latestMalayalam.await()
                       val tamil = latestTamil.await()
