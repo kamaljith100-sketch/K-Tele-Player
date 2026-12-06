@@ -1961,10 +1961,11 @@ private const val VIDEO_MIN_BUFFER_MS = 20_000
 private const val VIDEO_MAX_BUFFER_MS = 40_000
 private const val VIDEO_START_BUFFER_MS = 1_000
 private const val VIDEO_REBUFFER_BUFFER_MS = 2_500
-private const val TORRENT_MIN_BUFFER_MS = 30_000
-private const val TORRENT_MAX_BUFFER_MS = 60_000
-private const val TORRENT_START_BUFFER_MS = 1_500
-private const val TORRENT_REBUFFER_BUFFER_MS = 5_000
+private const val TORRENT_MIN_BUFFER_MS = 45_000
+private const val TORRENT_MAX_BUFFER_MS = 90_000
+private const val TORRENT_START_BUFFER_MS = 8_000
+private const val TORRENT_REBUFFER_BUFFER_MS = 12_000
+private const val TORRENT_STALLED_SOURCE_HINT_MS = 20_000L
 private const val FALLBACK_START_COUNTDOWN_SECONDS = 3L
 private const val TORRENT_PREPARE_BYTES = 2L * 1024L * 1024L
 
@@ -2172,11 +2173,16 @@ class TorrentDataSource(
     }
 
     private fun waitForPiece(pieceOffset: Long): Boolean {
+        var lastPriorityUpdateMs = 0L
         while (!torrent.hasBytes(pieceOffset)) {
-            // Keep the download window following the player as it reads forward.
-            torrent.setInterestedBytes(pieceOffset)
+            val nowMs = SystemClock.elapsedRealtime()
+            if (lastPriorityUpdateMs == 0L || nowMs - lastPriorityUpdateMs >= 1_000L) {
+                // Refresh the target piece periodically instead of calling into the torrent engine every 50 ms.
+                torrent.setInterestedBytes(pieceOffset)
+                lastPriorityUpdateMs = nowMs
+            }
             try {
-                Thread.sleep(50L)
+                Thread.sleep(100L)
             } catch (e: InterruptedException) {
                 Thread.currentThread().interrupt()
                 return false
@@ -2949,6 +2955,7 @@ class MainActivity : ComponentActivity() {
     ) {
         super.onCreate(savedInstanceState)
 
+        resetSavedBrowserBookmarksOnce()
         installCrashReporter()
         lastCrashReport = readAndClearCrashReport()
 
@@ -2988,6 +2995,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private var lastCrashReport by mutableStateOf<String?>(null)
+
+    private fun resetSavedBrowserBookmarksOnce() {
+        val preferences = getSharedPreferences("browser_bookmarks", Context.MODE_PRIVATE)
+        val resetKey = "saved_bookmarks_cleared_v1_0_9"
+        if (!preferences.getBoolean(resetKey, false)) {
+            preferences.edit().remove("urls").putBoolean(resetKey, true).apply()
+        }
+    }
 
     private fun crashReportFile() = java.io.File(filesDir, "last_crash.txt")
 
@@ -3798,6 +3813,7 @@ class MainActivity : ComponentActivity() {
         var estimatedStartSeconds by remember(item.fileId) {
             mutableStateOf<Long?>(null)
         }
+        var torrentBufferingDurationMs by remember(item.fileId) { mutableStateOf(0L) }
 
         DisposableEffect(Unit) {
             val actionBar = activity?.actionBar
@@ -3984,6 +4000,11 @@ class MainActivity : ComponentActivity() {
                         bufferingStartedAtMs = nowMs
                         wasBuffering = true
                     }
+                    torrentBufferingDurationMs = if (item.torrent != null && playbackHasStarted) {
+                        (nowMs - bufferingStartedAtMs).coerceAtLeast(0L)
+                    } else {
+                        0L
+                    }
                     if (bufferedDeltaMs < 0L) {
                         bufferedMsPerWallMs = 0.0
                         hasBufferRate = false
@@ -4007,6 +4028,7 @@ class MainActivity : ComponentActivity() {
                     hasBufferRate = false
                     lastBufferProgressTimeMs = nowMs
                     wasBuffering = false
+                    torrentBufferingDurationMs = 0L
                 }
 
                 if (currentState == Player.STATE_READY && player.playWhenReady) {
@@ -4048,12 +4070,13 @@ class MainActivity : ComponentActivity() {
                     if (currentState != Player.STATE_BUFFERING) {
                         null
                     } else {
-                        val targetBufferedMs =
-                            if (playbackHasStarted) {
-                                VIDEO_REBUFFER_BUFFER_MS.toLong()
-                            } else {
-                                VIDEO_START_BUFFER_MS.toLong()
-                            }
+                        val targetBufferedMs = if (item.torrent != null) {
+                            if (playbackHasStarted) TORRENT_REBUFFER_BUFFER_MS.toLong()
+                            else TORRENT_START_BUFFER_MS.toLong()
+                        } else {
+                            if (playbackHasStarted) VIDEO_REBUFFER_BUFFER_MS.toLong()
+                            else VIDEO_START_BUFFER_MS.toLong()
+                        }
                         val remainingBufferMs =
                             (targetBufferedMs - currentBufferedDurationMs)
                                 .coerceAtLeast(0L)
@@ -4233,6 +4256,12 @@ class MainActivity : ComponentActivity() {
                         color = Color.White,
                         style = MaterialTheme.typography.bodyLarge
                     )
+                    if (item.torrent != null && playbackHasStarted &&
+                        torrentBufferingDurationMs >= TORRENT_STALLED_SOURCE_HINT_MS
+                    ) {
+                        Text("This source is slow. Try another release with more seeders.", color = Color.White)
+                        Button(onClick = { playing = null }) { Text("Choose another source") }
+                    }
                 }
             }
 
@@ -7083,16 +7112,6 @@ class MainActivity : ComponentActivity() {
             persistBookmarks(updated)
         }
 
-        LaunchedEffect(bookmarkPreferences) {
-            val saved = bookmarkPreferences.getStringSet("urls", emptySet()).orEmpty()
-            val defaultBookmarks = listOf(defaultMovieForumBookmark, defaultTamilMvHomeBookmark, defaultVideoSiteBookmark)
-            val missingBookmarks = defaultBookmarks.filterNot { it in saved }
-            if (missingBookmarks.isNotEmpty()) {
-                val updated = (saved.toList() + missingBookmarks).distinct()
-                bookmarks = updated
-                persistBookmarks(updated)
-            }
-        }
 
         BackHandler {
             val view = browserView
