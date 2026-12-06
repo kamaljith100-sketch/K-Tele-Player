@@ -2824,6 +2824,8 @@ class MainActivity : ComponentActivity() {
 
     private var stage by mutableStateOf("starting")
     private var message by mutableStateOf("")
+    private var authRequestInFlight by mutableStateOf(false)
+    private var authRequestStage: String? = null
     private var myUserId by mutableStateOf<Long?>(null)
     private var savedMessagesChatId by mutableStateOf<Long?>(null)
 
@@ -3125,19 +3127,19 @@ class MainActivity : ComponentActivity() {
             }
 
             is TdApi.AuthorizationStateWaitPhoneNumber -> {
-                stage = "phone"
+                setAuthenticationStage("phone")
             }
 
             is TdApi.AuthorizationStateWaitCode -> {
-                stage = "code"
+                setAuthenticationStage("code")
             }
 
             is TdApi.AuthorizationStateWaitPassword -> {
-                stage = "password"
+                setAuthenticationStage("password")
             }
 
             is TdApi.AuthorizationStateReady -> {
-                stage = "ready"
+                setAuthenticationStage("ready")
                 client?.send(
                     TdApi.GetMe(),
                     Client.ResultHandler { result ->
@@ -3152,6 +3154,15 @@ class MainActivity : ComponentActivity() {
             else -> {
             }
         }
+    }
+
+
+    private fun setAuthenticationStage(nextStage: String) {
+        if (stage == nextStage) return
+        stage = nextStage
+        authRequestInFlight = false
+        authRequestStage = null
+        message = ""
     }
 
 
@@ -3537,31 +3548,61 @@ class MainActivity : ComponentActivity() {
     private fun submit(
         text: String
     ) {
-        when (stage) {
-            "phone" -> {
-                send(
-                    TdApi.SetAuthenticationPhoneNumber(
-                        text.trim(),
-                        null
-                    )
-                )
+        if (authRequestInFlight) return
+        val requestStage = stage
+        val value = if (requestStage == "password") text else text.trim()
+        if (value.isBlank()) {
+            message = when (requestStage) {
+                "phone" -> "Enter your phone number with country code."
+                "code" -> "Enter the login code from Telegram."
+                else -> "Enter your two-step verification password."
             }
+            return
+        }
 
-            "code" -> {
-                send(
-                    TdApi.CheckAuthenticationCode(
-                        text.trim()
-                    )
-                )
-            }
+        val request: TdApi.Function<*> = when (requestStage) {
+            "phone" -> TdApi.SetAuthenticationPhoneNumber(value, null)
+            "code" -> TdApi.CheckAuthenticationCode(value)
+            "password" -> TdApi.CheckAuthenticationPassword(value)
+            else -> return
+        }
+        val activeClient = client
+        if (activeClient == null) {
+            message = "Telegram is still starting. Please try again."
+            return
+        }
 
-            "password" -> {
-                send(
-                    TdApi.CheckAuthenticationPassword(
-                        text
-                    )
-                )
-            }
+        authRequestInFlight = true
+        authRequestStage = requestStage
+        message = ""
+        try {
+            activeClient.send(request, Client.ResultHandler { result ->
+                if (result is TdApi.Error) {
+                    runOnUiThread {
+                        if (authRequestStage == requestStage) {
+                            authRequestInFlight = false
+                            authRequestStage = null
+                            message = if (result.message.contains("another authorization query", true)) {
+                                "A Telegram login request is already running. Wait a moment, then try again."
+                            } else {
+                                result.message.ifBlank { "Telegram login failed. Please try again." }
+                            }
+                        }
+                    }
+                } else if (result !is TdApi.Ok) {
+                    runOnUiThread {
+                        if (authRequestStage == requestStage) {
+                            authRequestInFlight = false
+                            authRequestStage = null
+                            message = "Telegram login did not complete. Please try again."
+                        }
+                    }
+                }
+            })
+        } catch (error: Throwable) {
+            authRequestInFlight = false
+            authRequestStage = null
+            message = error.message ?: "Could not send Telegram login request."
         }
     }
 
@@ -6300,7 +6341,7 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun TelegramLoginScreen() {
         val ui = rememberUiMetrics()
-        var input by remember { mutableStateOf("") }
+        var input by remember(stage) { mutableStateOf("") }
 
         BackHandler {
             telegramLoginOpen = false
@@ -6373,12 +6414,10 @@ class MainActivity : ComponentActivity() {
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Button(
-                    onClick = {
-                        submit(input)
-                        input = ""
-                    }
+                    onClick = { submit(input) },
+                    enabled = !authRequestInFlight
                 ) {
-                    Text("Next")
+                    Text(if (authRequestInFlight) "Please wait..." else "Next")
                 }
             }
 
@@ -7090,7 +7129,7 @@ class MainActivity : ComponentActivity() {
     @Composable
         private fun ListScreen() {
             val ui = rememberUiMetrics()
-            var input by remember {
+            var input by remember(stage) {
                 mutableStateOf("")
             }
 
@@ -7253,12 +7292,10 @@ class MainActivity : ComponentActivity() {
                         )
 
                         Button(
-                            onClick = {
-                                submit(input)
-                                input = ""
-                            }
+                            onClick = { submit(input) },
+                            enabled = !authRequestInFlight
                         ) {
-                            Text("Next")
+                            Text(if (authRequestInFlight) "Please wait..." else "Next")
                         }
                     }
                 }
