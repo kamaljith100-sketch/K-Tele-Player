@@ -1894,8 +1894,12 @@ private const val VIDEO_MIN_BUFFER_MS = 20_000
 private const val VIDEO_MAX_BUFFER_MS = 40_000
 private const val VIDEO_START_BUFFER_MS = 500
 private const val VIDEO_REBUFFER_BUFFER_MS = 1_000
+private const val TORRENT_MIN_BUFFER_MS = 30_000
+private const val TORRENT_MAX_BUFFER_MS = 60_000
+private const val TORRENT_START_BUFFER_MS = 1_500
+private const val TORRENT_REBUFFER_BUFFER_MS = 3_000
 private const val FALLBACK_START_COUNTDOWN_SECONDS = 3L
-private const val TORRENT_PREPARE_BYTES = 512L * 1024L
+private const val TORRENT_PREPARE_BYTES = 1024L * 1024L
 
 // Use a small first range for quick startup, then larger ranges for throughput.
 private const val TELEGRAM_STREAM_INITIAL_CHUNK_BYTES = 256L * 1024L
@@ -3732,10 +3736,10 @@ class MainActivity : ComponentActivity() {
 
             val loadControl = DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
-                    VIDEO_MIN_BUFFER_MS,
-                    VIDEO_MAX_BUFFER_MS,
-                    VIDEO_START_BUFFER_MS,
-                    VIDEO_REBUFFER_BUFFER_MS
+                    if (torrent != null) TORRENT_MIN_BUFFER_MS else VIDEO_MIN_BUFFER_MS,
+                    if (torrent != null) TORRENT_MAX_BUFFER_MS else VIDEO_MAX_BUFFER_MS,
+                    if (torrent != null) TORRENT_START_BUFFER_MS else VIDEO_START_BUFFER_MS,
+                    if (torrent != null) TORRENT_REBUFFER_BUFFER_MS else VIDEO_REBUFFER_BUFFER_MS
                 )
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build()
