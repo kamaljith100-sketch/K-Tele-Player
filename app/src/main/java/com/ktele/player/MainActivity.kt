@@ -7059,12 +7059,50 @@ class MainActivity : ComponentActivity() {
         val defaultTamilMvHomeBookmark = "https://www.1tamilmv.fr/"
         val defaultVideoSiteBookmark = "https://www.5movierulz.diamonds/"
         val initialUrl = selectedBrowserUrl ?: "https://www.google.com"
+
+        fun isTamilMvPage(rawUrl: String): Boolean {
+            val host = runCatching { Uri.parse(rawUrl).host?.lowercase().orEmpty() }.getOrDefault("")
+            return host == "1tamilmv.fr" || host.endsWith(".1tamilmv.fr") ||
+                host == "1tamilmv.fi" || host.endsWith(".1tamilmv.fi")
+        }
         var urlText by remember(initialUrl) { mutableStateOf(initialUrl) }
         var searchQuery by remember { mutableStateOf("") }
         var pageError by remember(initialUrl) { mutableStateOf<String?>(null) }
         var browserStartUrl by remember(initialUrl) { mutableStateOf(initialUrl) }
         var browserHome by remember(initialUrl) { mutableStateOf(selectedBrowserUrl == null) }
         var browserView by remember { mutableStateOf<WebView?>(null) }
+        var linksPhotosOnly by remember(initialUrl) { mutableStateOf(isTamilMvPage(initialUrl)) }
+
+        fun applyLinksPhotosOnly(view: WebView) {
+            val script = """
+                (function() {
+                    var body = document.body;
+                    if (!body) return;
+                    var style = document.getElementById("ktele-links-photos-style");
+                    if (!style) {
+                        style = document.createElement("style");
+                        style.id = "ktele-links-photos-style";
+                        (document.head || document.documentElement).appendChild(style);
+                    }
+                    style.textContent = "body{margin:0!important;padding:12px!important;background:#08080b!important;color:#e9edf4!important}a{color:#16cbe7!important}img{display:block!important;max-width:100%!important;height:auto!important;object-fit:contain!important}";
+                    var walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+                    var nodes = [];
+                    while (walker.nextNode()) nodes.push(walker.currentNode);
+                    nodes.forEach(function(node) {
+                        if (!node.parentElement || !node.parentElement.closest("a")) node.remove();
+                    });
+                    Array.from(body.querySelectorAll("*")).reverse().forEach(function(element) {
+                        if (element.closest("a") || element.tagName === "IMG" || element.querySelector("a, img")) return;
+                        if (/^(SCRIPT|STYLE|NOSCRIPT|LINK|META)$/.test(element.tagName)) return;
+                        element.style.setProperty("display", "none", "important");
+                    });
+                    body.querySelectorAll("iframe,video,audio,canvas,form,input,button,select,textarea").forEach(function(element) {
+                        element.style.setProperty("display", "none", "important");
+                    });
+                })();
+            """.trimIndent()
+            view.evaluateJavascript(script, null)
+        }
         var bookmarks by remember(bookmarkPreferences) {
             mutableStateOf(
                 bookmarkPreferences.getStringSet("urls", emptySet())?.toList().orEmpty()
@@ -7101,6 +7139,7 @@ class MainActivity : ComponentActivity() {
                 ) {
                     urlText = fallbackUrl
                     browserStartUrl = fallbackUrl
+                    linksPhotosOnly = isTamilMvPage(fallbackUrl)
                     browserHome = false
                     view?.loadUrl(fallbackUrl)
                     true
@@ -7143,6 +7182,7 @@ class MainActivity : ComponentActivity() {
 
             urlText = target
             browserStartUrl = target
+            linksPhotosOnly = isTamilMvPage(target)
             browserHome = false
             view?.loadUrl(target)
         }
@@ -7318,6 +7358,19 @@ class MainActivity : ComponentActivity() {
                             Text("Bookmark")
                         }
                     }
+                    if (isTamilMvPage(urlText)) {
+                        TextButton(onClick = {
+                            if (linksPhotosOnly) {
+                                linksPhotosOnly = false
+                                browserView?.reload()
+                            } else {
+                                linksPhotosOnly = true
+                                browserView?.let { applyLinksPhotosOnly(it) }
+                            }
+                        }) {
+                            Text(if (linksPhotosOnly) "Full page" else "Links + photos")
+                        }
+                    }
                 }
 
                 if (pageError != null) {
@@ -7400,7 +7453,11 @@ class MainActivity : ComponentActivity() {
                             }
 
                             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                                val wasTamilMvPage = isTamilMvPage(currentPageUrl)
                                 currentPageUrl = url
+                                if (wasTamilMvPage != isTamilMvPage(url)) {
+                                    linksPhotosOnly = isTamilMvPage(url)
+                                }
                                 pageError = null
                                 super.onPageStarted(view, url, favicon)
                             }
@@ -7510,6 +7567,9 @@ class MainActivity : ComponentActivity() {
                                 view.evaluateJavascript(TORRENT_LINK_HOOK, null)
                                 view.evaluateJavascript(POPUP_BLOCKER_HOOK, null)
                                 view.evaluateJavascript(PROMOTIONAL_LANDING_BLOCK_HOOK, null)
+                                if (linksPhotosOnly && isTamilMvPage(url)) {
+                                    applyLinksPhotosOnly(view)
+                                }
                                 if (!isAutoEmbedUrl(url)) {
                                                     view.evaluateJavascript(AD_CLEANUP_HOOK, null)
                                                 }
