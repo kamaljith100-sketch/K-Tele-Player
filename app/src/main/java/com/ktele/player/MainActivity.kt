@@ -2237,21 +2237,50 @@ private const val TORRENT_LINK_HOOK = """
 (function() {
     if (window.__kteleTorrentHook) return;
     window.__kteleTorrentHook = true;
-    document.addEventListener('click', function(event) {
-        var node = event.target.closest && event.target.closest('a,button,[data-href],[data-url]');
-        if (!node) return;
-        var rawLink = node.getAttribute('href') || node.getAttribute('data-href') || node.getAttribute('data-url') || '';
-        var link = rawLink.toLowerCase().indexOf('magnet:') === 0 ? rawLink : (node.href || rawLink);
-        var lowerLink = link.toLowerCase();
-        if (link && (lowerLink.indexOf('magnet:') === 0 || lowerLink.indexOf('.torrent') >= 0 || lowerLink.indexOf('intent://') === 0)) {
-            event.preventDefault();
-            event.stopPropagation();
-            if (window.KTeleTorrent) window.KTeleTorrent.openTorrent(link);
+
+    function extractTorrentUrl(value) {
+        if (!value) return "";
+        var text = String(value).replace(/&amp;/gi, "&").replace(/&#x26;/gi, "&").replace(/&#38;/gi, "&");
+        var magnet = text.match(/magnet:\?[^"'\x60<>\s)]+/i);
+        if (magnet) return magnet[0];
+        var intent = text.match(/intent:\/\/[^"'\x60<>\s)]+/i);
+        if (intent) return intent[0];
+        var torrent = text.match(/(?:https?:\/\/|\/)[^"'\x60<>\s)]+?\.torrent(?:\?[^"'\x60<>\s)]*)?/i);
+        if (torrent) return torrent[0];
+        var trimmed = text.trim();
+        if (/^magnet:/i.test(trimmed) || /\.torrent(?:[?#]|$)/i.test(trimmed) || /^intent:\/\//i.test(trimmed)) return trimmed;
+        if (/%(?:3a|2f)/i.test(trimmed)) {
+            try {
+                var decoded = decodeURIComponent(trimmed);
+                var decodedMagnet = decoded.match(/magnet:\?[^"'\x60<>\s)]+/i);
+                if (decodedMagnet) return decodedMagnet[0];
+                var decodedTorrent = decoded.match(/(?:https?:\/\/|\/)[^"'\x60<>\s)]+?\.torrent(?:\?[^"'\x60<>\s)]*)?/i);
+                if (decodedTorrent) return decodedTorrent[0];
+            } catch (error) {}
         }
+        return "";
+    }
+
+    function linkFromNode(node) {
+        var names = ["href", "data-href", "data-url", "data-link", "data-magnet", "data-torrent", "onclick"];
+        for (var i = 0; i < names.length; i++) {
+            var link = extractTorrentUrl(node.getAttribute(names[i]));
+            if (link) return link;
+        }
+        return "";
+    }
+
+    document.addEventListener("click", function(event) {
+        var node = event.target.closest && event.target.closest("a,button,[role=button],[data-href],[data-url],[data-link],[data-magnet],[data-torrent],[onclick]");
+        if (!node) return;
+        var link = linkFromNode(node);
+        if (!link) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (window.KTeleTorrent) window.KTeleTorrent.openTorrent(link);
     }, true);
 })();
 """
-
 private val BLOCKED_AD_HOST_MARKERS = listOf(
     "doubleclick.net", "googlesyndication.com", "googleadservices.com",
     "adservice.google.com", "adsystem.com", "adnxs.com", "amazon-adsystem.com",
