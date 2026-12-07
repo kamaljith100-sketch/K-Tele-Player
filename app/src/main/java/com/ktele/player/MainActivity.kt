@@ -4452,7 +4452,46 @@ class MainActivity : ComponentActivity() {
 
 
     @Composable
-    private fun PlayerScreen(
+    private fun PlayerScreen(item: VideoItem) {
+        if (item.torrent == null) {
+            ExoPlayerScreen(item)
+            return
+        }
+
+        val context = LocalContext.current
+        LaunchedEffect(item.localPath, item.torrent) {
+            val host = context as? Activity
+            val torrent = item.torrent
+            if (host == null || torrent == null) {
+                torrentError = "Could not open the LibVLC torrent player."
+                return@LaunchedEffect
+            }
+            val file = File(item.localPath ?: torrent.videoFile.absolutePath)
+            TorrentVlcSession.open(torrent, file, item.size, item.title) { stopTorrent() }
+            try {
+                host.startActivity(Intent(host, TorrentVlcPlayerActivity::class.java))
+                playing = null
+            } catch (e: Throwable) {
+                TorrentVlcSession.stopAndClear()
+                torrentError = "Could not launch LibVLC: " + (e.message ?: e.javaClass.simpleName)
+            }
+        }
+
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            if (torrentError.isNotBlank()) {
+                Text(torrentError, color = Color.White)
+            } else {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    CircularProgressIndicator()
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text("Opening LibVLC torrent player…", color = Color.White)
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun ExoPlayerScreen(
         item: VideoItem
     ) {
         val context = LocalContext.current
