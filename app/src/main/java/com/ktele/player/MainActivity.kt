@@ -2284,6 +2284,64 @@ private const val TORRENT_LINK_HOOK = """
     }, true);
 })();
 """
+private const val LANGUAGE_CATEGORY_MENU_HOOK = """
+(function() {
+    function renderLanguageMenu() {
+        var hostAndTitle = (window.location.hostname + " " + (document.title || "")).toLowerCase();
+        if (!/tamilmv|movierulz/.test(hostAndTitle) || !document.body) return;
+        var path = window.location.pathname.toLowerCase();
+        if (path !== "/" && path !== "/index.php") return;
+
+        var groups = [
+            { label: "Telugu", aliases: ["telugu", "latest telugu movies"] },
+            { label: "Tamil", aliases: ["tamil", "latest tamil movies"] },
+            { label: "Malayalam", aliases: ["malayalam", "latest malayalam movies"] },
+            { label: "Hindi", aliases: ["hindi", "latest hindi movies", "bollywood"] },
+            { label: "English", aliases: ["english", "latest english movies", "hollywood"] }
+        ];
+        var anchors = Array.from(document.querySelectorAll("a[href]"));
+        var items = [];
+        groups.forEach(function(group) {
+            var match = anchors.find(function(anchor) {
+                var label = (anchor.innerText || anchor.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
+                return group.aliases.indexOf(label) >= 0 && anchor.href;
+            });
+            if (match) items.push({ label: group.label, href: match.href });
+        });
+        if (!items.length) return;
+
+        var menu = document.getElementById("ktele-language-category-menu");
+        if (!menu) {
+            menu = document.createElement("section");
+            menu.id = "ktele-language-category-menu";
+            menu.setAttribute("aria-label", "Language categories");
+            menu.style.cssText = "display:flex;flex-wrap:wrap;align-items:center;gap:8px;box-sizing:border-box;padding:12px;margin:10px 0;border:1px solid #414650;border-radius:12px;background:#171a20;color:#f2f4f8;font:14px sans-serif";
+        }
+        var signature = items.map(function(item) { return item.label + "=" + item.href; }).join("|");
+        if (menu.getAttribute("data-signature") !== signature) {
+            menu.setAttribute("data-signature", signature);
+            menu.replaceChildren();
+            var heading = document.createElement("strong");
+            heading.textContent = "Browse by language";
+            heading.style.cssText = "width:100%;font-size:15px;padding:0 2px 3px";
+            menu.appendChild(heading);
+            items.forEach(function(item) {
+                var link = document.createElement("a");
+                link.href = item.href;
+                link.textContent = item.label;
+                link.setAttribute("data-ktele-language-link", "1");
+                link.style.cssText = "display:inline-flex;align-items:center;min-height:38px;padding:0 13px;border-radius:9px;background:#282d37;color:#f3f6fc!important;text-decoration:none!important;font-weight:600";
+                menu.appendChild(link);
+            });
+        }
+        if (menu.parentElement !== document.body) document.body.insertBefore(menu, document.body.firstChild);
+    }
+    renderLanguageMenu();
+    setTimeout(renderLanguageMenu, 700);
+    setTimeout(renderLanguageMenu, 1800);
+})();
+"""
+
 private val BLOCKED_AD_HOST_MARKERS = listOf(
     "doubleclick.net", "googlesyndication.com", "googleadservices.com",
     "adservice.google.com", "adsystem.com", "adnxs.com", "amazon-adsystem.com",
@@ -7638,6 +7696,7 @@ class MainActivity : ComponentActivity() {
                             ) {
                                 urlText = url
                                 view.evaluateJavascript(TORRENT_LINK_HOOK, null)
+                                if (mediaOnlySiteSession) view.evaluateJavascript(LANGUAGE_CATEGORY_MENU_HOOK, null)
                                 if (!mediaOnlySiteRequestMode.get()) {
                                     view.evaluateJavascript(POPUP_BLOCKER_HOOK, null)
                                     view.evaluateJavascript(PROMOTIONAL_LANDING_BLOCK_HOOK, null)
