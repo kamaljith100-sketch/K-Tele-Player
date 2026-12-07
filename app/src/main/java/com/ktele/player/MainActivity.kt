@@ -3588,6 +3588,8 @@ class MainActivity : ComponentActivity() {
     private var menuOpen by mutableStateOf(true)
     private var mediaHubOpen by mutableStateOf(false)
     private var stremioCatalogOpen by mutableStateOf(false)
+    private var stremioInitialCatalogId by mutableStateOf<String?>(null)
+    private var stremioReturnToBrowserHome by mutableStateOf(false)
     private var torrentHubOpen by mutableStateOf(false)
     private var telegramLoginOpen by mutableStateOf(false)
     private var iptvPlaylistUrl by mutableStateOf(DEFAULT_IPTV_PLAYLIST_URL)
@@ -4394,9 +4396,12 @@ class MainActivity : ComponentActivity() {
             stremioCatalogOpen -> {
                 Box(modifier = Modifier.fillMaxSize()) {
                     StremioCatalogScreen(
+                        initialCatalogId = stremioInitialCatalogId,
                         onBack = {
-                            stremioCatalogOpen = false
-                            mediaHubOpen = true
+                            val returnToBrowser = stremioReturnToBrowserHome
+                            stremioInitialCatalogId = null
+                            stremioReturnToBrowserHome = false
+                            if (returnToBrowser) openBrowserHome() else openMediaHub()
                         },
                         onPlay = { source ->
                             showTorrentSource(
@@ -6107,10 +6112,12 @@ class MainActivity : ComponentActivity() {
         torrentHubOpen = true
     }
 
-    private fun openStremioCatalog() {
+    private fun openStremioCatalog(initialCatalogId: String? = null, returnToBrowserHome: Boolean = false) {
         clearPrimaryScreenRoutes()
         selectedBrowserUrl = null
         radioOnlyMode = false
+        stremioInitialCatalogId = initialCatalogId
+        stremioReturnToBrowserHome = returnToBrowserHome
         stremioCatalogOpen = true
     }
 
@@ -7677,6 +7684,14 @@ class MainActivity : ComponentActivity() {
         val defaultMovieForumBookmark = "https://www.1tamilmv.fr/index.php?/forums/forum/36-web-hd-itunes-hd-bluray/"
         val defaultTamilMvHomeBookmark = "https://www.1tamilmv.fr/"
         val defaultVideoSiteBookmark = "https://www.5movierulz.diamonds/"
+        val kStreamCatalogLinks = listOf(
+            "Trending Movies" to "trending-movies",
+            "Trending Series" to "trending-series",
+            "Popular Movies" to "popular-movies",
+            "Popular Series" to "popular-series",
+            "Netflix Movies" to "netflix-movies",
+            "Netflix Series" to "netflix-series"
+        )
         val languageCategoryLinks = listOf(
             "Tamil" to "https://www.1tamilmv.fr/index.php?/forums/forum/11-web-hd-itunes-hd-bluray/",
             "Telugu" to "https://www.1tamilmv.fr/index.php?/forums/forum/24-web-hd-itunes-hd-bluray/",
@@ -7881,6 +7896,7 @@ class MainActivity : ComponentActivity() {
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color(0xFF08080B))
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp)
             ) {
                 AppLogo(
@@ -7936,6 +7952,29 @@ class MainActivity : ComponentActivity() {
                 }
                 Spacer(modifier = Modifier.height(16.dp))
 
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text("K-Stream categories", style = MaterialTheme.typography.titleMedium)
+                        Text("Movies and series", color = Color(0xFFB9C2D0), style = MaterialTheme.typography.bodySmall)
+                        Spacer(modifier = Modifier.height(10.dp))
+                        kStreamCatalogLinks.chunked(2).forEachIndexed { index, rowLinks ->
+                            if (index > 0) Spacer(modifier = Modifier.height(8.dp))
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                rowLinks.forEach { (label, catalogId) ->
+                                    Button(
+                                        onClick = { openStremioCatalog(catalogId, returnToBrowserHome = true) },
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
+                                    ) {
+                                        Text(label, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 12.sp)
+                                    }
+                                }
+                                if (rowLinks.size == 1) Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(16.dp))
                 Card(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             Row(
