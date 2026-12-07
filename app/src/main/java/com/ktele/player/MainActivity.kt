@@ -2344,9 +2344,26 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
             { label: "Tamil", aliases: ["tamil", "latest tamil movies"] },
             { label: "Malayalam", aliases: ["malayalam", "latest malayalam movies"] },
             { label: "Hindi", aliases: ["hindi", "latest hindi movies", "bollywood"] },
-            { label: "English", aliases: ["english", "latest english movies", "hollywood"] }
+            { label: "Kannada", aliases: ["kannada", "latest kannada movies"] },
+            { label: "English", aliases: ["english", "latest english movies", "hollywood"] },
+            { label: "Bengali", aliases: ["bengali", "bangla", "latest bengali movies"] },
+            { label: "Punjabi", aliases: ["punjabi", "latest punjabi movies"] },
+            { label: "Marathi", aliases: ["marathi", "latest marathi movies"] },
+            { label: "Gujarati", aliases: ["gujarati", "latest gujarati movies"] },
+            { label: "Bhojpuri", aliases: ["bhojpuri", "latest bhojpuri movies"] },
+            { label: "Urdu", aliases: ["urdu", "latest urdu movies"] },
+            { label: "Odia", aliases: ["odia", "oriya", "latest odia movies"] },
+            { label: "Assamese", aliases: ["assamese", "latest assamese movies"] },
+            { label: "Korean", aliases: ["korean", "latest korean movies"] },
+            { label: "Japanese", aliases: ["japanese", "latest japanese movies"] },
+            { label: "Chinese", aliases: ["chinese", "latest chinese movies"] }
         ];
         var anchors = Array.from(document.querySelectorAll("a[href],a[data-href],a[data-url],a[data-link]"));
+        var qualityCategory = anchors.find(function(anchor) {
+            var label = (anchor.innerText || anchor.textContent || "").replace(/\s+/g, " ").trim();
+            return /web[\s./-]*hd|itunes[\s./-]*hd|blu[\s./-]*ray|bluray/i.test(label);
+        });
+        var isWebHdCategory = /web[\s./-]*hd|itunes[\s./-]*hd|blu[\s./-]*ray|bluray/i.test(window.location.href + " " + (document.title || ""));
         var languages = [];
         groups.forEach(function(group) {
             var match = anchors.find(function(anchor) {
@@ -2406,7 +2423,7 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
             panel.setAttribute("aria-label", "Language categories, posters and media links");
         }
         panel.style.cssText = "display:flex;flex-direction:column;gap:12px;box-sizing:border-box;min-height:100vh;padding:14px;background:#101319;color:#f2f4f8;font:14px sans-serif;position:relative;z-index:2147483647;pointer-events:auto";
-        var signature = languages.map(function(x){return x.label+"="+x.href;}).join("|") + "#" + posters.map(function(x){return x.src+"="+x.href;}).join("|") + "#" + torrentLinks.map(function(x){return x.href;}).join("|") + "#" + videoLinks.map(function(x){return x.href;}).join("|");
+        var signature = (qualityCategory ? navigableFromNode(qualityCategory) : "") + "#" + languages.map(function(x){return x.label+"="+x.href;}).join("|") + "#" + posters.map(function(x){return x.src+"="+x.href;}).join("|") + "#" + torrentLinks.map(function(x){return x.href;}).join("|") + "#" + videoLinks.map(function(x){return x.href;}).join("|");
         if (panel.getAttribute("data-signature") !== signature) {
             panel.setAttribute("data-signature", signature);
             panel.replaceChildren();
@@ -2416,8 +2433,17 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
                 h.style.cssText = "font-size:17px;padding:10px 0 2px;border-top:1px solid #343a45";
                 return h;
             }
+            if (qualityCategory || isWebHdCategory) {
+                var categoryHeading = document.createElement("strong");
+                categoryHeading.textContent = "WEB-HD / iTunes-HD / BluRay";
+                categoryHeading.style.cssText = "font-size:17px;padding:2px 0";
+                panel.appendChild(categoryHeading);
+                if (qualityCategory && !isWebHdCategory) {
+                    panel.appendChild(makeLink({href:navigableFromNode(qualityCategory),label:"Open WEB-HD / iTunes-HD / BluRay",source:qualityCategory},"display:block;padding:11px;border-radius:8px;background:#202630;color:#23d5f3!important;text-decoration:underline!important;font-weight:700;cursor:pointer;pointer-events:auto"));
+                }
+            }
             var languageHeading = document.createElement("strong");
-            languageHeading.textContent = "Language categories";
+            languageHeading.textContent = isWebHdCategory ? "Languages in this category" : "Language categories";
             languageHeading.style.cssText = "font-size:17px;padding:2px 0";
             panel.appendChild(languageHeading);
             var languageRow = document.createElement("div");
