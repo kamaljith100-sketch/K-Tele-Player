@@ -7082,6 +7082,23 @@ class MainActivity : ComponentActivity() {
                         var path = window.location.pathname.toLowerCase();
                         return (path === "/" || path === "/index.php") && !window.location.search && !window.location.hash;
                     }
+                    function findTamilCategoryTarget() {
+                        var anchors = Array.from(body.querySelectorAll("a"));
+                        for (var index = 0; index < anchors.length; index++) {
+                            var anchor = anchors[index];
+                            var label = (anchor.innerText || anchor.textContent || "")
+                                .replace(/\s+/g, " ").trim().toLowerCase().replace(/\s+\d+$/, "");
+                            if (label !== "tamil" || !anchor.href) continue;
+                            try {
+                                var target = new URL(anchor.href, window.location.href);
+                                var host = target.hostname.toLowerCase();
+                                var isTamilMv = host === "1tamilmv.fr" || host.endsWith(".1tamilmv.fr") ||
+                                    host === "1tamilmv.fi" || host.endsWith(".1tamilmv.fi");
+                                if (isTamilMv && target.href !== window.location.href) return target.href;
+                            } catch (error) {}
+                        }
+                        return null;
+                    }
                     function filterHomeCategories() {
                         var wanted = ["malayalam", "tamil", "english", "hindi"];
                         var found = Object.create(null);
@@ -7133,7 +7150,14 @@ class MainActivity : ComponentActivity() {
                         return /(poster|cover|screenshot|backdrop|thumb|upload|release)/i.test(source + " " + alt);
                     }
                     function filterContent() {
-                        if (isTamilMvHomePage() && filterHomeCategories()) return;
+                        if (isTamilMvHomePage()) {
+                            var tamilTarget = findTamilCategoryTarget();
+                            if (tamilTarget) {
+                                window.location.replace(tamilTarget);
+                                return;
+                            }
+                            if (filterHomeCategories()) return;
+                        }
                         var style = document.getElementById("ktele-links-photos-style");
                         if (!style) {
                             style = document.createElement("style");
