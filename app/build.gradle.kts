@@ -21,8 +21,8 @@ android {
         applicationId = "com.ktele.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 39
-        versionName = "1.1.28"
+        versionCode = 40
+        versionName = "1.1.29"
 
         buildConfigField("int", "TG_API_ID", tgApiId.toString())
         buildConfigField("String", "TG_API_HASH", "\"$tgApiHash\"")
