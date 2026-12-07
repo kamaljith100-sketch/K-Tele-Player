@@ -7078,6 +7078,44 @@ class MainActivity : ComponentActivity() {
                 (function() {
                     var body = document.body;
                     if (!body) return;
+                    function isTamilMvHomePage() {
+                        var path = window.location.pathname.toLowerCase();
+                        return (path === "/" || path === "/index.php") && !window.location.search && !window.location.hash;
+                    }
+                    function filterHomeCategories() {
+                        var wanted = ["malayalam", "tamil", "english", "hindi"];
+                        var found = Object.create(null);
+                        Array.from(body.querySelectorAll("a")).forEach(function(anchor) {
+                            var label = (anchor.innerText || anchor.textContent || "")
+                                .replace(/\s+/g, " ").trim().toLowerCase().replace(/\s+\d+$/, "");
+                            if (wanted.indexOf(label) >= 0 && anchor.getAttribute("href") && !found[label]) found[label] = anchor;
+                        });
+                        if (!wanted.some(function(label) { return !!found[label]; })) return false;
+                        var panel = document.getElementById("ktele-home-language-only");
+                        if (!panel) {
+                            panel = document.createElement("div");
+                            panel.id = "ktele-home-language-only";
+                            document.body.appendChild(panel);
+                        }
+                        panel.style.cssText = "display:flex;flex-direction:column;gap:12px;min-height:100vh;box-sizing:border-box;padding:24px;background:#08080b;color:#fff;font:16px sans-serif";
+                        var ordered = wanted.map(function(label) { return found[label]; }).filter(Boolean);
+                        var current = Array.from(panel.querySelectorAll("a"));
+                        var sameOrder = current.length === ordered.length && current.every(function(anchor, index) { return anchor === ordered[index]; });
+                        if (!sameOrder) {
+                            panel.replaceChildren();
+                            ordered.forEach(function(anchor) { panel.appendChild(anchor); });
+                        }
+                        ordered.forEach(function(anchor) {
+                            var label = (anchor.innerText || anchor.textContent || "").replace(/\s+/g, " ").trim().toLowerCase().replace(/\s+\d+$/, "");
+                            var display = label.charAt(0).toUpperCase() + label.slice(1);
+                            if (anchor.textContent.trim() !== display) anchor.textContent = display;
+                            anchor.style.cssText = "display:flex;align-items:center;justify-content:center;min-height:54px;padding:0 18px;border-radius:14px;background:#20242d;color:#16cbe7;text-decoration:none;font-weight:600";
+                        });
+                        Array.from(body.children).forEach(function(element) {
+                            if (element !== panel) element.style.setProperty("display", "none", "important");
+                        });
+                        return true;
+                    }
                     function isVideoLink(anchor) {
                         var href = (anchor.getAttribute("href") || "").toLowerCase();
                         var label = (anchor.innerText || anchor.textContent || "").toLowerCase();
@@ -7095,6 +7133,7 @@ class MainActivity : ComponentActivity() {
                         return /(poster|cover|screenshot|backdrop|thumb|upload|release)/i.test(source + " " + alt);
                     }
                     function filterContent() {
+                        if (isTamilMvHomePage() && filterHomeCategories()) return;
                         var style = document.getElementById("ktele-links-photos-style");
                         if (!style) {
                             style = document.createElement("style");
