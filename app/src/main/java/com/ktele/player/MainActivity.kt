@@ -7078,27 +7078,41 @@ class MainActivity : ComponentActivity() {
                 (function() {
                     var body = document.body;
                     if (!body) return;
-                    var style = document.getElementById("ktele-links-photos-style");
-                    if (!style) {
-                        style = document.createElement("style");
-                        style.id = "ktele-links-photos-style";
-                        (document.head || document.documentElement).appendChild(style);
+                    function filterContent() {
+                        var style = document.getElementById("ktele-links-photos-style");
+                        if (!style) {
+                            style = document.createElement("style");
+                            style.id = "ktele-links-photos-style";
+                            (document.head || document.documentElement).appendChild(style);
+                        }
+                        style.textContent = "body{margin:0!important;padding:12px!important;background:#08080b!important;color:#e9edf4!important}a{color:#16cbe7!important}img{display:block!important;max-width:100%!important;height:auto!important;object-fit:contain!important}";
+                        var walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+                        var nodes = [];
+                        while (walker.nextNode()) nodes.push(walker.currentNode);
+                        nodes.forEach(function(node) {
+                            if (!node.parentElement || !node.parentElement.closest("a")) node.remove();
+                        });
+                        Array.from(body.querySelectorAll("*")).reverse().forEach(function(element) {
+                            if (element.closest("a") || element.tagName === "IMG" || element.querySelector("a, img")) return;
+                            if (/^(SCRIPT|STYLE|NOSCRIPT|LINK|META)$/.test(element.tagName)) return;
+                            element.style.setProperty("display", "none", "important");
+                        });
+                        body.querySelectorAll("iframe,video,audio,canvas,form,input,button,select,textarea").forEach(function(element) {
+                            element.style.setProperty("display", "none", "important");
+                        });
                     }
-                    style.textContent = "body{margin:0!important;padding:12px!important;background:#08080b!important;color:#e9edf4!important}a{color:#16cbe7!important}img{display:block!important;max-width:100%!important;height:auto!important;object-fit:contain!important}";
-                    var walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
-                    var nodes = [];
-                    while (walker.nextNode()) nodes.push(walker.currentNode);
-                    nodes.forEach(function(node) {
-                        if (!node.parentElement || !node.parentElement.closest("a")) node.remove();
-                    });
-                    Array.from(body.querySelectorAll("*")).reverse().forEach(function(element) {
-                        if (element.closest("a") || element.tagName === "IMG" || element.querySelector("a, img")) return;
-                        if (/^(SCRIPT|STYLE|NOSCRIPT|LINK|META)$/.test(element.tagName)) return;
-                        element.style.setProperty("display", "none", "important");
-                    });
-                    body.querySelectorAll("iframe,video,audio,canvas,form,input,button,select,textarea").forEach(function(element) {
-                        element.style.setProperty("display", "none", "important");
-                    });
+                    filterContent();
+                    if (!window.__kteleLinksPhotosObserver) {
+                        window.__kteleLinksPhotosObserver = new MutationObserver(function() {
+                            if (window.__kteleLinksPhotosQueued) return;
+                            window.__kteleLinksPhotosQueued = true;
+                            setTimeout(function() {
+                                window.__kteleLinksPhotosQueued = false;
+                                filterContent();
+                            }, 80);
+                        });
+                        window.__kteleLinksPhotosObserver.observe(body, { childList: true, subtree: true, characterData: true });
+                    }
                 })();
             """.trimIndent()
             view.evaluateJavascript(script, null)
