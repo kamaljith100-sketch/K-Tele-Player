@@ -2336,7 +2336,12 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
                 }
                 return;
             }
-            if (item.href) return;
+            if (item.href) {
+                event.preventDefault();
+                event.stopPropagation();
+                window.location.assign(item.href);
+                return;
+            }
             event.preventDefault();
             if (item.source && typeof item.source.click === "function") {
                 var oldTarget = item.source.getAttribute("target");
@@ -4187,8 +4192,9 @@ class MainActivity : ComponentActivity() {
     }
 
 
-    private fun playTorrentSource(rawUrl: String) {
-        val source = normalizeTorrentSource(rawUrl) ?: return
+    private fun playTorrentSource(rawUrl: String, assumeTorrent: Boolean = false) {
+        val source = if (assumeTorrent) rawUrl.trim() else normalizeTorrentSource(rawUrl) ?: return
+        if (source.isBlank()) return
         showTorrentSource(source, assumeTorrent = true)
         startTorrent(download = false)
     }
@@ -7972,7 +7978,7 @@ class MainActivity : ComponentActivity() {
                             val isTorrentDownload =
                                 mimeType.equals("application/x-bittorrent", ignoreCase = true) ||
                                     contentDisposition?.contains(".torrent", ignoreCase = true) == true
-                            if (isTorrentDownload) playTorrentSource(url) else showTorrentSource(url)
+                            if (isTorrentDownload) playTorrentSource(url, assumeTorrent = true) else showTorrentSource(url)
                         }
                         webViewClient = object : WebViewClient() {
                             // shouldInterceptRequest runs on a background thread, where
@@ -8085,8 +8091,13 @@ class MainActivity : ComponentActivity() {
                                         ByteArrayInputStream(ByteArray(0))
                                     )
                                 }
-                                if (normalizeTorrentSource(url) != null) {
-                                    runOnUiThread { showTorrentSource(url) }
+                                if (request.isForMainFrame && normalizeTorrentSource(url) != null) {
+                                    runOnUiThread { playTorrentSource(url) }
+                                    return WebResourceResponse(
+                                        "text/plain",
+                                        "UTF-8",
+                                        ByteArrayInputStream(ByteArray(0))
+                                    )
                                 }
                                 return super.shouldInterceptRequest(view, request)
                             }
