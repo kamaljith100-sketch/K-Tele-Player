@@ -7119,6 +7119,7 @@ class MainActivity : ComponentActivity() {
         var browserView by remember { mutableStateOf<WebView?>(null) }
         var linksPhotosOnly by remember(initialUrl) { mutableStateOf(isMediaOnlySitePage(initialUrl)) }
         var mediaOnlySiteSession by remember(initialUrl) { mutableStateOf(isMediaOnlySitePage(initialUrl)) }
+        val mediaOnlySiteRequestMode = remember(initialUrl) { java.util.concurrent.atomic.AtomicBoolean(isMediaOnlySitePage(initialUrl)) }
         var mediaOnlySiteKind by remember(initialUrl) { mutableStateOf(when { isTamilMvPage(initialUrl) -> "tamil"; isMovieRulzPage(initialUrl) -> "movierulz"; else -> "" }) }
         var fullPageOverride by remember(initialUrl) { mutableStateOf(false) }
 
@@ -7184,6 +7185,7 @@ class MainActivity : ComponentActivity() {
                     browserStartUrl = fallbackUrl
                     mediaOnlySiteKind = when { isTamilMvPage(fallbackUrl) -> "tamil"; isMovieRulzPage(fallbackUrl) -> "movierulz"; else -> "" }
                     mediaOnlySiteSession = isMediaOnlySitePage(fallbackUrl)
+                    mediaOnlySiteRequestMode.set(isMediaOnlySitePage(fallbackUrl))
                     fullPageOverride = false
                     linksPhotosOnly = mediaOnlySiteSession
                     browserHome = false
@@ -7230,6 +7232,7 @@ class MainActivity : ComponentActivity() {
             browserStartUrl = target
             mediaOnlySiteKind = when { isTamilMvPage(target) -> "tamil"; isMovieRulzPage(target) -> "movierulz"; else -> "" }
             mediaOnlySiteSession = isMediaOnlySitePage(target)
+            mediaOnlySiteRequestMode.set(isMediaOnlySitePage(target))
             fullPageOverride = false
             linksPhotosOnly = mediaOnlySiteSession
             browserHome = false
@@ -7520,6 +7523,7 @@ class MainActivity : ComponentActivity() {
                                 else if (isMovieRulzPage(url)) mediaOnlySiteKind = "movierulz"
                                 if (isMediaOnlySitePage(url)) {
                                     mediaOnlySiteSession = true
+                                    mediaOnlySiteRequestMode.set(true)
                                     if (!fullPageOverride) linksPhotosOnly = true
                                 } else if (!mediaOnlySiteSession) {
                                     linksPhotosOnly = false
@@ -7555,9 +7559,12 @@ class MainActivity : ComponentActivity() {
                                 request: WebResourceRequest
                             ): Boolean {
                                 val url = request.url.toString()
-                                if (isBlockedAdRequest(url) || isSuspiciousAdLandingUrl(url)) return true
+                                if (request.isForMainFrame && request.hasGesture() && !request.isRedirect) {
+                                    mediaOnlySiteRequestMode.set(isMediaOnlySitePage(url))
+                                }
+                                if (!mediaOnlySiteRequestMode.get() && (isBlockedAdRequest(url) || isSuspiciousAdLandingUrl(url))) return true
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
-                                    request.isForMainFrame && !request.hasGesture() &&
+                                    request.isForMainFrame && !request.hasGesture() && !request.isRedirect &&
                                     isCrossSiteMainFrameNavigation(currentPageUrl, url)
                                 ) return true
                                 if (radioOnlyMode && !isAllowedMalayalamRadioUrl(url)) return true
@@ -7576,7 +7583,7 @@ class MainActivity : ComponentActivity() {
                                 view: WebView,
                                 url: String
                             ): Boolean {
-                                if (isBlockedAdRequest(url) || isSuspiciousAdLandingUrl(url)) return true
+                                if (!mediaOnlySiteRequestMode.get() && (isBlockedAdRequest(url) || isSuspiciousAdLandingUrl(url))) return true
                                 if (radioOnlyMode && !isAllowedMalayalamRadioUrl(url)) return true
                                 if (normalizeTorrentSource(url) != null) {
                                     playTorrentSource(url)
@@ -7593,7 +7600,7 @@ class MainActivity : ComponentActivity() {
                                 request: WebResourceRequest
                             ): WebResourceResponse? {
                                 val url = request.url.toString()
-                                if (!isAutoEmbedUrl(currentPageUrl) &&
+                                if (!mediaOnlySiteRequestMode.get() && !isAutoEmbedUrl(currentPageUrl) &&
                                     !isAutoEmbedUrl(url) &&
                                     (isBlockedAdRequest(url) || isSuspiciousAdLandingUrl(url))) {
                                     return WebResourceResponse(
@@ -7613,7 +7620,7 @@ class MainActivity : ComponentActivity() {
                                 view: WebView,
                                 url: String
                             ): WebResourceResponse? {
-                                if (!isAutoEmbedUrl(currentPageUrl) &&
+                                if (!mediaOnlySiteRequestMode.get() && !isAutoEmbedUrl(currentPageUrl) &&
                                     !isAutoEmbedUrl(url) &&
                                     isBlockedAdRequest(url)) {
                                     return WebResourceResponse(
@@ -7631,14 +7638,12 @@ class MainActivity : ComponentActivity() {
                             ) {
                                 urlText = url
                                 view.evaluateJavascript(TORRENT_LINK_HOOK, null)
-                                view.evaluateJavascript(POPUP_BLOCKER_HOOK, null)
-                                view.evaluateJavascript(PROMOTIONAL_LANDING_BLOCK_HOOK, null)
-                                if (linksPhotosOnly && mediaOnlySiteSession) {
-                                    applyLinksPhotosOnly(view)
+                                if (!mediaOnlySiteRequestMode.get()) {
+                                    view.evaluateJavascript(POPUP_BLOCKER_HOOK, null)
+                                    view.evaluateJavascript(PROMOTIONAL_LANDING_BLOCK_HOOK, null)
+                                    if (linksPhotosOnly && mediaOnlySiteSession) applyLinksPhotosOnly(view)
+                                    if (!isAutoEmbedUrl(url)) view.evaluateJavascript(AD_CLEANUP_HOOK, null)
                                 }
-                                if (!isAutoEmbedUrl(url)) {
-                                                    view.evaluateJavascript(AD_CLEANUP_HOOK, null)
-                                                }
                                 if (isAutoEmbedUrl(url)) {
                                     view.evaluateJavascript(AUTOEMBED_START_WATCHING_HOOK, null)
                                       view.evaluateJavascript(K_UNIVERSE_BRANDING_HOOK, null)
