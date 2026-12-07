@@ -2379,6 +2379,17 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
             });
             if (match) languages.push({ label: group.label, href: navigableFromNode(match), source: match });
         });
+        if (isTamilMvForumsHome) {
+            var forumRoot = "https://www.1tamilmv.fr/index.php?/forums/forum/";
+            languages = [
+                {label:"Tamil",href:forumRoot+"11-web-hd-itunes-hd-bluray/"},
+                {label:"Telugu",href:forumRoot+"24-web-hd-itunes-hd-bluray/"},
+                {label:"Hindi",href:forumRoot+"58-web-hd-itunes-hd-bluray/"},
+                {label:"Malayalam",href:forumRoot+"36-web-hd-itunes-hd-bluray/"},
+                {label:"Kannada",href:forumRoot+"69-web-hd-itunes-hd-bluray/"},
+                {label:"English",href:forumRoot+"49-web-hd-itunes-hd-bluray/"}
+            ];
+        }
 
         function usableTitle(value) {
             var text = String(value || "").replace(/\s+/g, " ").trim();
