@@ -7082,23 +7082,6 @@ class MainActivity : ComponentActivity() {
                         var path = window.location.pathname.toLowerCase();
                         return (path === "/" || path === "/index.php") && !window.location.search && !window.location.hash;
                     }
-                    function findTamilCategoryTarget() {
-                        var anchors = Array.from(body.querySelectorAll("a"));
-                        for (var index = 0; index < anchors.length; index++) {
-                            var anchor = anchors[index];
-                            var label = (anchor.innerText || anchor.textContent || "")
-                                .replace(/\s+/g, " ").trim().toLowerCase().replace(/\s+\d+$/, "");
-                            if (label !== "tamil" || !anchor.href) continue;
-                            try {
-                                var target = new URL(anchor.href, window.location.href);
-                                var host = target.hostname.toLowerCase();
-                                var isTamilMv = host === "1tamilmv.fr" || host.endsWith(".1tamilmv.fr") ||
-                                    host === "1tamilmv.fi" || host.endsWith(".1tamilmv.fi");
-                                if (isTamilMv && target.href !== window.location.href) return target.href;
-                            } catch (error) {}
-                        }
-                        return null;
-                    }
                     function filterHomeCategories() {
                         var wanted = ["malayalam", "tamil", "english", "hindi"];
                         var found = Object.create(null);
@@ -7122,6 +7105,14 @@ class MainActivity : ComponentActivity() {
                             panel.replaceChildren();
                             ordered.forEach(function(anchor) { panel.appendChild(anchor); });
                         }
+                        var heading = document.getElementById("ktele-home-forum-heading");
+                        if (!heading) {
+                            heading = document.createElement("div");
+                            heading.id = "ktele-home-forum-heading";
+                            heading.textContent = "Forums";
+                            heading.style.cssText = "color:#e9edf4;font-size:18px;font-weight:700;padding:4px 2px 8px";
+                        }
+                        if (heading.parentElement !== panel) panel.insertBefore(heading, panel.firstChild);
                         ordered.forEach(function(anchor) {
                             var label = (anchor.innerText || anchor.textContent || "").replace(/\s+/g, " ").trim().toLowerCase().replace(/\s+\d+$/, "");
                             var display = label.charAt(0).toUpperCase() + label.slice(1);
@@ -7164,14 +7155,7 @@ class MainActivity : ComponentActivity() {
                         return /(poster|cover|screenshot|backdrop|thumb|upload|release)/i.test(source + " " + alt);
                     }
                     function filterContent() {
-                        if (isTamilMvHomePage()) {
-                            var tamilTarget = findTamilCategoryTarget();
-                            if (tamilTarget) {
-                                window.location.replace(tamilTarget);
-                                return;
-                            }
-                            if (filterHomeCategories()) return;
-                        }
+                        if (isTamilMvHomePage() && filterHomeCategories()) return;
                         var hasMedia = Array.from(body.querySelectorAll("a")).some(isVideoLink) ||
                             Array.from(body.querySelectorAll("img")).some(isPostImage);
                         if (!hasMedia) {
