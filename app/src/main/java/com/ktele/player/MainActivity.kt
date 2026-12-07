@@ -7078,6 +7078,22 @@ class MainActivity : ComponentActivity() {
                 (function() {
                     var body = document.body;
                     if (!body) return;
+                    function isVideoLink(anchor) {
+                        var href = (anchor.getAttribute("href") || "").toLowerCase();
+                        var label = (anchor.innerText || anchor.textContent || "").toLowerCase();
+                        return href.indexOf("magnet:") === 0 ||
+                            /\.(torrent|mkv|mp4|avi|mov|webm|m3u8|mpd)(?:[?#]|$)|\/download(?:\/|[?#]|$)|[?&](do|action)=download|\/(forums\/)?topic(?:\/|-|\?|$)|[?&](showtopic|topic|tid)=|\/(watch|play|stream)\//i.test(href) ||
+                            /\b(19|20)\d{2}\b|\b(2160p|1080p|720p|480p|4k|web[\s.-]?dl|bluray|blu[\s.-]?ray|hdrip|hevc|x26[45]|aac|ddp)\b/i.test(label);
+                    }
+                    function isPostImage(image) {
+                        var source = (image.currentSrc || image.src || image.getAttribute("data-src") || "").toLowerCase();
+                        var alt = (image.alt || image.getAttribute("title") || "").toLowerCase();
+                        if (image.closest("header,nav,footer,.ipsBreadcrumb,.ipsToolList,.ipsPageHeader")) return false;
+                        var link = image.closest("a");
+                        if (link && isVideoLink(link)) return true;
+                        if (image.closest(".ipsType_richText,.ipsDataItem,.ipsDataItem_main,.ipsStreamItem,.cPost_contentWrap,[itemprop=articleBody],article")) return true;
+                        return /(poster|cover|screenshot|backdrop|thumb|upload|release)/i.test(source + " " + alt);
+                    }
                     function filterContent() {
                         var style = document.getElementById("ktele-links-photos-style");
                         if (!style) {
@@ -7085,19 +7101,26 @@ class MainActivity : ComponentActivity() {
                             style.id = "ktele-links-photos-style";
                             (document.head || document.documentElement).appendChild(style);
                         }
-                        style.textContent = "body{margin:0!important;padding:12px!important;background:#08080b!important;color:#e9edf4!important}a{color:#16cbe7!important}img{display:block!important;max-width:100%!important;height:auto!important;object-fit:contain!important}";
+                        style.textContent = "body{margin:0!important;padding:12px!important;background:#08080b!important;color:#e9edf4!important}a[data-ktele-video-link=1]{display:inline-block!important;color:#16cbe7!important}img[data-ktele-post-image=1]{display:block!important;max-width:100%!important;height:auto!important;object-fit:contain!important}";
+                        Array.from(body.querySelectorAll("img")).forEach(function(image) {
+                            if (isPostImage(image)) image.setAttribute("data-ktele-post-image", "1");
+                            else image.style.setProperty("display", "none", "important");
+                        });
+                        Array.from(body.querySelectorAll("a")).forEach(function(anchor) {
+                            if (isVideoLink(anchor)) anchor.setAttribute("data-ktele-video-link", "1");
+                            else if (!anchor.querySelector("img[data-ktele-post-image='1']")) anchor.style.setProperty("display", "none", "important");
+                        });
                         var walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
                         var nodes = [];
                         while (walker.nextNode()) nodes.push(walker.currentNode);
                         nodes.forEach(function(node) {
-                            if (!node.parentElement || !node.parentElement.closest("a")) node.remove();
+                            var link = node.parentElement && node.parentElement.closest("a[data-ktele-video-link='1']");
+                            if (!link) node.remove();
                         });
                         Array.from(body.querySelectorAll("*")).reverse().forEach(function(element) {
-                            if (element.closest("a") || element.tagName === "IMG" || element.querySelector("a, img")) return;
                             if (/^(SCRIPT|STYLE|NOSCRIPT|LINK|META)$/.test(element.tagName)) return;
-                            element.style.setProperty("display", "none", "important");
-                        });
-                        body.querySelectorAll("iframe,video,audio,canvas,form,input,button,select,textarea").forEach(function(element) {
+                            if (element.matches("a[data-ktele-video-link='1'],img[data-ktele-post-image='1']") ||
+                                element.querySelector("a[data-ktele-video-link='1'],img[data-ktele-post-image='1']")) return;
                             element.style.setProperty("display", "none", "important");
                         });
                     }
