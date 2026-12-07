@@ -2392,6 +2392,7 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
         var isTamilMvForumsHome = /(^|\.)1tamilmv\.fr$/i.test(window.location.hostname || "") && /\/index\.php$/i.test(pagePath) && /\/forums\/?$/i.test(window.location.search || "");
         var isMovieRulzPage = /movierulz/i.test(window.location.hostname || "");
         var isMovieRulzHome = isMovieRulzPage && (pagePath === "/" || (/\/index\.(?:php|html?)$/i.test(pagePath) && !window.location.search));
+        var isMovieRulzListingPage = isMovieRulzPage && !/\.html?$/i.test(pagePath);
         var isHomePage = isTamilMvForumsHome || pagePath === "/" || (/\/index\.(?:php|html?)$/i.test(pagePath) && !window.location.search);
         var isQualityContent = /web[\s./-]*hd|itunes[\s./-]*hd|blu[\s./-]*ray|bluray/i.test(categoryPageText);
         var isWebHdCategory = /web[\s./-]*hd/i.test(categoryPageText) && /itunes[\s./-]*hd/i.test(categoryPageText) && /blu[\s./-]*ray|bluray/i.test(categoryPageText);
@@ -2546,7 +2547,7 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
         videoLinks = videoLinks.slice(0, 60);
 
         var paginationLinks = { previous: null, next: null, pages: [], current: 1 };
-        var isCategoryPage = isWebHdCategory || (isMovieRulzPage && !isMovieRulzHome);
+        var isCategoryPage = isWebHdCategory || isMovieRulzListingPage;
         function getPageNumber(url) {
             var raw = String(url || "");
             var match = raw.match(/[?&](?:page|p)=(\d+)/i) || raw.match(/\/page\/(\d+)(?:\/|$)/i);
@@ -2705,10 +2706,9 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
                     img.style.cssText = "display:block;width:100%;height:270px;object-fit:contain;border-radius:8px;background:#141820";
                     posterLink.appendChild(img);
                     card.appendChild(posterLink);
-                    var caption = document.createElement("div");
-                    caption.textContent = cardTitle;
-                    caption.style.cssText = "padding:2px;color:#f3f6fc;font-size:16px;font-weight:700;line-height:1.4;overflow-wrap:anywhere";
+                    var caption = makeLink({href:item.href,label:cardTitle,source:item.source},"display:block;padding:2px;color:#f3f6fc!important;font-size:16px;font-weight:700;line-height:1.4;overflow-wrap:anywhere;text-decoration:none!important;cursor:pointer");
                     card.appendChild(caption);
+                    if (!isMovieRulzListingPage) {
                     (detail.magnets || []).forEach(function(link) {
                         var href = typeof link === "string" ? link : link.href;
                         if (!href || movieCardLinks[href]) return;
@@ -2733,8 +2733,10 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
                             addMediaLink(card,link,"video");
                         }
                     });
+                    }
                     panel.appendChild(card);
                 });
+                if (!isMovieRulzListingPage) {
                 var movieExtraLinks = null;
                 function addMovieExtraLink(item,type) {
                     if (movieCardLinks[item.href]) return;
@@ -2752,6 +2754,7 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
                 torrentLinks.forEach(function(item) { addMovieExtraLink(item,"magnet"); });
                 videoLinks.forEach(function(item) { addMovieExtraLink(item,"video"); });
                 if (movieExtraLinks) panel.appendChild(movieExtraLinks);
+                }
             } else {
                 if (isWebHdCategory && topicItems.length) {
                     var releaseGrid = document.createElement("div");
