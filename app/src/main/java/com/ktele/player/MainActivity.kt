@@ -7267,9 +7267,9 @@ class MainActivity : ComponentActivity() {
         var browserStartUrl by remember(initialUrl) { mutableStateOf(initialUrl) }
         var browserHome by remember(initialUrl) { mutableStateOf(selectedBrowserUrl == null) }
         var browserView by remember { mutableStateOf<WebView?>(null) }
-        var linksPhotosOnly by remember(initialUrl) { mutableStateOf(isMediaOnlySitePage(initialUrl)) }
-        var mediaOnlySiteSession by remember(initialUrl) { mutableStateOf(isMediaOnlySitePage(initialUrl)) }
-        val mediaOnlySiteRequestMode = remember(initialUrl) { java.util.concurrent.atomic.AtomicBoolean(isMediaOnlySitePage(initialUrl)) }
+        var linksPhotosOnly by remember(initialUrl) { mutableStateOf(true) }
+        var mediaOnlySiteSession by remember(initialUrl) { mutableStateOf(true) }
+        val mediaOnlySiteRequestMode = remember(initialUrl) { java.util.concurrent.atomic.AtomicBoolean(true) }
         var mediaOnlySiteKind by remember(initialUrl) { mutableStateOf(when { isTamilMvPage(initialUrl) -> "tamil"; isMovieRulzPage(initialUrl) -> "movierulz"; else -> "" }) }
         var fullPageOverride by remember(initialUrl) { mutableStateOf(false) }
 
@@ -7334,8 +7334,8 @@ class MainActivity : ComponentActivity() {
                     urlText = fallbackUrl
                     browserStartUrl = fallbackUrl
                     mediaOnlySiteKind = when { isTamilMvPage(fallbackUrl) -> "tamil"; isMovieRulzPage(fallbackUrl) -> "movierulz"; else -> "" }
-                    mediaOnlySiteSession = isMediaOnlySitePage(fallbackUrl)
-                    mediaOnlySiteRequestMode.set(isMediaOnlySitePage(fallbackUrl))
+                    mediaOnlySiteSession = true
+                    mediaOnlySiteRequestMode.set(true)
                     fullPageOverride = false
                     linksPhotosOnly = mediaOnlySiteSession
                     browserHome = false
@@ -7381,8 +7381,8 @@ class MainActivity : ComponentActivity() {
             urlText = target
             browserStartUrl = target
             mediaOnlySiteKind = when { isTamilMvPage(target) -> "tamil"; isMovieRulzPage(target) -> "movierulz"; else -> "" }
-            mediaOnlySiteSession = isMediaOnlySitePage(target)
-            mediaOnlySiteRequestMode.set(isMediaOnlySitePage(target))
+            mediaOnlySiteSession = true
+            mediaOnlySiteRequestMode.set(true)
             fullPageOverride = false
             linksPhotosOnly = mediaOnlySiteSession
             browserHome = false
@@ -7696,7 +7696,7 @@ class MainActivity : ComponentActivity() {
                             ): Boolean {
                                 val url = request.url.toString()
                                 if (request.isForMainFrame && request.hasGesture() && !request.isRedirect) {
-                                    mediaOnlySiteRequestMode.set(isMediaOnlySitePage(url))
+                                    mediaOnlySiteRequestMode.set(true)
                                 }
                                 if (!mediaOnlySiteRequestMode.get() && (isBlockedAdRequest(url) || isSuspiciousAdLandingUrl(url))) return true
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
