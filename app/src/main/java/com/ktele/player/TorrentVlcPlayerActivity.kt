@@ -182,7 +182,7 @@ class TorrentVlcPlayerActivity : Activity() {
         if (tracks == null || tracks.isEmpty()) {
             Toast.makeText(this, "Tracks ഇല്ല", Toast.LENGTH_SHORT).show(); return
         }
-        AlertDialog.Builder(this@PlayerActivity).setTitle(title)
+        AlertDialog.Builder(this@TorrentVlcPlayerActivity).setTitle(title)
             .setItems(tracks.map { it.name ?: "Track ${it.id}" }.toTypedArray()) { _, i -> set(tracks[i].id) }
             .show()
     }
@@ -444,12 +444,12 @@ class TorrentVlcPlayerActivity : Activity() {
                 }
                 bColor.setOnClickListener {
                     val colors = subtitleColorValues.keys.toTypedArray()
-                    AlertDialog.Builder(this@PlayerActivity)
+                    AlertDialog.Builder(this@TorrentVlcPlayerActivity)
                         .setTitle("Subtitle text color")
                         .setSingleChoiceItems(colors, colors.indexOf(subtitleColorName)) { dialog, which ->
                             val selected = colors[which]
                             changeSubtitleColor(selected)
-                            Toast.makeText(this@PlayerActivity, "Subtitle color: $selected", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(this@TorrentVlcPlayerActivity, "Subtitle color: $selected", Toast.LENGTH_SHORT).show()
                             dialog.dismiss()
                         }
                         .setNegativeButton("Cancel", null)
