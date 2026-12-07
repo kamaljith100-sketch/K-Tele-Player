@@ -1961,13 +1961,13 @@ private const val VIDEO_MIN_BUFFER_MS = 20_000
 private const val VIDEO_MAX_BUFFER_MS = 40_000
 private const val VIDEO_START_BUFFER_MS = 1_000
 private const val VIDEO_REBUFFER_BUFFER_MS = 2_500
-private const val TORRENT_MIN_BUFFER_MS = 45_000
-private const val TORRENT_MAX_BUFFER_MS = 90_000
-private const val TORRENT_START_BUFFER_MS = 1_000
-private const val TORRENT_REBUFFER_BUFFER_MS = 12_000
+private const val TORRENT_MIN_BUFFER_MS = 60_000
+private const val TORRENT_MAX_BUFFER_MS = 120_000
+private const val TORRENT_START_BUFFER_MS = 12_000
+private const val TORRENT_REBUFFER_BUFFER_MS = 25_000
 private const val TORRENT_STALLED_SOURCE_HINT_MS = 8_000L
 private const val FALLBACK_START_COUNTDOWN_SECONDS = 3L
-private const val TORRENT_PREPARE_BYTES = 256L * 1024L
+private const val TORRENT_PREPARE_BYTES = 4L * 1024L * 1024L
 
 // Use a small first range for quick startup, then larger ranges for throughput.
 private const val TELEGRAM_STREAM_INITIAL_CHUNK_BYTES = 256L * 1024L
@@ -3666,7 +3666,7 @@ class MainActivity : ComponentActivity() {
                 .removeFilesAfterStop(false)
                 .maxConnections(150)
                 .maxActiveDHT(100)
-                // Start playback after a small initial buffer. TorrentDataSource
+                // Wait for a steadier initial torrent buffer. TorrentDataSource
                 // will request the following pieces as ExoPlayer advances.
                 .prepareSize(TORRENT_PREPARE_BYTES)
                 .build()
