@@ -3520,6 +3520,8 @@ class MainActivity : ComponentActivity() {
     private var torrentPreparing by mutableStateOf(false)
     private var torrentDownloadMode by mutableStateOf(false)
     private var torrentProgress by mutableStateOf(0)
+    private var torrentSeeds by mutableStateOf(0)
+    private var torrentDownloadSpeed by mutableStateOf(0)
     private var torrentError by mutableStateOf("")
 
 
@@ -3732,6 +3734,8 @@ class MainActivity : ComponentActivity() {
                         status: StreamStatus?
                     ) {
                         torrentProgress = status?.bufferProgress ?: 0
+                        torrentSeeds = status?.seeds ?: 0
+                        torrentDownloadSpeed = status?.downloadSpeed ?: 0
                     }
 
                     override fun onStreamStopped() {
@@ -4189,6 +4193,8 @@ class MainActivity : ComponentActivity() {
         }
         torrentError = ""
         torrentProgress = 0
+        torrentSeeds = 0
+        torrentDownloadSpeed = 0
     }
 
 
@@ -4206,6 +4212,8 @@ class MainActivity : ComponentActivity() {
         torrentPreparing = true
         torrentError = ""
         torrentProgress = 0
+        torrentSeeds = 0
+        torrentDownloadSpeed = 0
         try {
             if (torrentStream == null) initTorrentStream()
             val stream = torrentStream ?: throw IllegalStateException("Torrent engine is not initialized")
@@ -4923,7 +4931,7 @@ class MainActivity : ComponentActivity() {
                             )
                             Spacer(modifier = Modifier.height(22.dp))
                             Text(
-                                text = "Select Download Source",
+                                text = "PLAYBACK STATUS",
                                 color = Color.White,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
@@ -4976,9 +4984,16 @@ class MainActivity : ComponentActivity() {
                                     CircularProgressIndicator(modifier = Modifier.size(22.dp))
                                     Spacer(modifier = Modifier.size(10.dp))
                                     Column {
-                                        Text("Finding peers and preparing video…", color = Color.White)
-                                        if (torrentProgress > 0) {
-                                            Text("Buffered: ${torrentProgress}%", color = Color(0xFFB9C2D0))
+                                        Text("Connecting to peers…", color = Color.White)
+                                        val speedLabel = when {
+                                            torrentDownloadSpeed >= 1024 * 1024 -> String.format(java.util.Locale.US, "%.2f MB/s", torrentDownloadSpeed / (1024.0 * 1024.0))
+                                            torrentDownloadSpeed >= 1024 -> String.format(java.util.Locale.US, "%.0f KB/s", torrentDownloadSpeed / 1024.0)
+                                            else -> torrentDownloadSpeed.toString() + " B/s"
+                                        }
+                                        Text("Seeds: " + torrentSeeds + "  ·  " + speedLabel, color = Color(0xFFB9C2D0))
+                                        Text("Buffered: " + torrentProgress + "%", color = Color(0xFFB9C2D0))
+                                        if (torrentSeeds == 0 && torrentDownloadSpeed == 0) {
+                                            Text("No seed data yet — try another torrent if this stays at 0.", color = Color(0xFFFFD080))
                                         }
                                     }
                                 }
