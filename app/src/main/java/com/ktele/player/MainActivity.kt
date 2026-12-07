@@ -1963,11 +1963,11 @@ private const val VIDEO_START_BUFFER_MS = 1_000
 private const val VIDEO_REBUFFER_BUFFER_MS = 2_500
 private const val TORRENT_MIN_BUFFER_MS = 45_000
 private const val TORRENT_MAX_BUFFER_MS = 90_000
-private const val TORRENT_START_BUFFER_MS = 8_000
+private const val TORRENT_START_BUFFER_MS = 3_000
 private const val TORRENT_REBUFFER_BUFFER_MS = 12_000
-private const val TORRENT_STALLED_SOURCE_HINT_MS = 20_000L
+private const val TORRENT_STALLED_SOURCE_HINT_MS = 8_000L
 private const val FALLBACK_START_COUNTDOWN_SECONDS = 3L
-private const val TORRENT_PREPARE_BYTES = 2L * 1024L * 1024L
+private const val TORRENT_PREPARE_BYTES = 1L * 1024L * 1024L
 
 // Use a small first range for quick startup, then larger ranges for throughput.
 private const val TELEGRAM_STREAM_INITIAL_CHUNK_BYTES = 256L * 1024L
