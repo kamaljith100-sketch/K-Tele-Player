@@ -2363,7 +2363,8 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
             var label = (anchor.innerText || anchor.textContent || "").replace(/\s+/g, " ").trim();
             return /web[\s./-]*hd|itunes[\s./-]*hd|blu[\s./-]*ray|bluray/i.test(label);
         });
-        var isWebHdCategory = /web[\s./-]*hd|itunes[\s./-]*hd|blu[\s./-]*ray|bluray/i.test(window.location.href + " " + (document.title || ""));
+        var categoryPageText = window.location.href + " " + (document.title || "");
+        var isWebHdCategory = /web[\s./-]*hd/i.test(categoryPageText) && /itunes[\s./-]*hd/i.test(categoryPageText) && /blu[\s./-]*ray|bluray/i.test(categoryPageText);
         var languages = [];
         groups.forEach(function(group) {
             var match = anchors.find(function(anchor) {
@@ -2445,6 +2446,21 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
         torrentLinks = torrentLinks.slice(0, 40);
         videoLinks = videoLinks.slice(0, 40);
 
+        var paginationLinks = { previous: null, next: null };
+        if (isWebHdCategory) {
+            anchors.forEach(function(anchor) {
+                var label = (anchor.innerText || anchor.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
+                var rel = (anchor.getAttribute("rel") || "").toLowerCase();
+                var hint = (label + " " + rel + " " + (anchor.getAttribute("aria-label") || "") + " " + String(anchor.className || "")).toLowerCase();
+                var target = navigableFromNode(anchor);
+                if (!target) return;
+                var isPrevious = /previous|prev|newer/i.test(hint) || /[‹«←]/i.test(hint);
+                var isNext = /next|older/i.test(hint) || /[›»→]/i.test(hint);
+                if (isPrevious && !paginationLinks.previous) paginationLinks.previous = {href:target,label:"Previous page",source:anchor};
+                else if (isNext && !paginationLinks.next) paginationLinks.next = {href:target,label:"Next page",source:anchor};
+            });
+        }
+
         var panel = document.getElementById("ktele-language-category-menu");
         if (!panel) {
             panel = document.createElement("section");
@@ -2452,7 +2468,7 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
             panel.setAttribute("aria-label", "Language categories, posters and media links");
         }
         panel.style.cssText = "display:flex;flex-direction:column;gap:12px;box-sizing:border-box;min-height:100vh;padding:14px;background:#101319;color:#f2f4f8;font:14px sans-serif;position:relative;z-index:2147483647;pointer-events:auto";
-        var signature = (isWebHdCategory ? "active-quality" : "") + "#" + (pageTitle || "") + "#" + (qualityCategory ? navigableFromNode(qualityCategory) : "") + "#" + languages.map(function(x){return x.label+"="+x.href;}).join("|") + "#" + posters.map(function(x){return x.src+"="+x.href+"="+x.label;}).join("|") + "#" + torrentLinks.map(function(x){return x.href;}).join("|") + "#" + videoLinks.map(function(x){return x.href;}).join("|");
+        var signature = (isWebHdCategory ? "active-quality" : "") + "#" + (pageTitle || "") + "#" + (qualityCategory ? navigableFromNode(qualityCategory) : "") + "#" + languages.map(function(x){return x.label+"="+x.href;}).join("|") + "#" + posters.map(function(x){return x.src+"="+x.href+"="+x.label;}).join("|") + "#" + torrentLinks.map(function(x){return x.href;}).join("|") + "#" + videoLinks.map(function(x){return x.href;}).join("|") + "#" + [paginationLinks.previous,paginationLinks.next].filter(Boolean).map(function(x){return x.href;}).join("|");
         if (panel.getAttribute("data-signature") !== signature) {
             panel.setAttribute("data-signature", signature);
             panel.replaceChildren();
@@ -2462,6 +2478,7 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
                 h.style.cssText = "font-size:17px;padding:10px 0 2px;border-top:1px solid #343a45";
                 return h;
             }
+            if (!isWebHdCategory) {
             var posterSectionHeading = document.createElement("strong");
             posterSectionHeading.textContent = "Video poster & title";
             posterSectionHeading.style.cssText = "font-size:17px;padding:2px 0";
@@ -2492,6 +2509,7 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
             if (!posters.length) posterGrid.textContent = "No poster photos found on this page.";
             panel.appendChild(posterGrid);
 
+            }
             if (qualityCategory || isWebHdCategory) {
                 var categoryHeading = document.createElement("strong");
                 categoryHeading.textContent = "WEB-HD / iTunes-HD / BluRay";
@@ -2510,7 +2528,16 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
             languages.forEach(function(item) { languageRow.appendChild(makeLink(item,"display:inline-flex;align-items:center;min-height:42px;padding:0 14px;border-radius:9px;background:#282d37;color:#f3f6fc!important;text-decoration:none!important;font-weight:700;cursor:pointer;pointer-events:auto")); });
             if (!languages.length) languageRow.textContent = "No language categories found on this page.";
             panel.appendChild(languageRow);
+            if (isWebHdCategory && (paginationLinks.previous || paginationLinks.next)) {
+                panel.appendChild(sectionTitle("Page navigation"));
+                var pageRow = document.createElement("div");
+                pageRow.style.cssText = "display:flex;gap:10px;flex-wrap:wrap";
+                if (paginationLinks.previous) pageRow.appendChild(makeLink(paginationLinks.previous,"display:inline-flex;align-items:center;min-height:42px;padding:0 14px;border-radius:9px;background:#282d37;color:#f3f6fc!important;text-decoration:underline!important;font-weight:700;cursor:pointer;pointer-events:auto"));
+                if (paginationLinks.next) pageRow.appendChild(makeLink(paginationLinks.next,"display:inline-flex;align-items:center;min-height:42px;padding:0 14px;border-radius:9px;background:#282d37;color:#f3f6fc!important;text-decoration:underline!important;font-weight:700;cursor:pointer;pointer-events:auto"));
+                panel.appendChild(pageRow);
+            }
 
+            if (!isWebHdCategory) {
             panel.appendChild(sectionTitle("Magnet / .torrent links"));
             var torrentList = document.createElement("div");
             torrentList.style.cssText = "display:flex;flex-direction:column;gap:8px";
@@ -2524,6 +2551,7 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
             videoLinks.forEach(function(item) { videoList.appendChild(makeLink(item,"display:block;padding:11px;border-radius:8px;background:#202630;color:#f3c765!important;overflow-wrap:anywhere;text-decoration:underline!important;font-weight:600;cursor:pointer;pointer-events:auto")); });
             if (!videoLinks.length) videoList.textContent = "No video or download link found on this page.";
             panel.appendChild(videoList);
+            }
 
         }
         var style = document.getElementById("ktele-focused-view-style");
