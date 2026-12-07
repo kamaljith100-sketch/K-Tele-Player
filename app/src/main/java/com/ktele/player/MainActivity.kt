@@ -2277,7 +2277,10 @@ private const val TORRENT_LINK_HOOK = """
         if (!link) return;
         event.preventDefault();
         event.stopPropagation();
-        if (window.KTeleTorrent) window.KTeleTorrent.openTorrent(link);
+        if (window.KTeleTorrent) {
+            if (typeof window.KTeleTorrent.playTorrent === "function") window.KTeleTorrent.playTorrent(link);
+            else if (typeof window.KTeleTorrent.openTorrent === "function") window.KTeleTorrent.openTorrent(link);
+        }
     }, true);
 })();
 """
@@ -3705,6 +3708,13 @@ class MainActivity : ComponentActivity() {
         }
         torrentError = ""
         torrentProgress = 0
+    }
+
+
+    private fun playTorrentSource(rawUrl: String) {
+        val source = normalizeTorrentSource(rawUrl) ?: return
+        showTorrentSource(source, assumeTorrent = true)
+        startTorrent(download = false)
     }
 
 
@@ -7194,7 +7204,7 @@ class MainActivity : ComponentActivity() {
             if (radioOnlyMode && !isAllowedMalayalamRadioUrl(trimmed)) return
 
             if (normalizeTorrentSource(trimmed) != null) {
-                showTorrentSource(trimmed)
+                playTorrentSource(trimmed)
                 return
             }
 
@@ -7471,14 +7481,19 @@ class MainActivity : ComponentActivity() {
                         addJavascriptInterface(object {
                             @JavascriptInterface
                             fun openTorrent(url: String) {
-                                runOnUiThread { showTorrentSource(url) }
+                                runOnUiThread { playTorrentSource(url) }
+                            }
+
+                            @JavascriptInterface
+                            fun playTorrent(url: String) {
+                                runOnUiThread { playTorrentSource(url) }
                             }
                         }, "KTeleTorrent")
                         setDownloadListener { url, _, contentDisposition, mimeType, _ ->
                             val isTorrentDownload =
                                 mimeType.equals("application/x-bittorrent", ignoreCase = true) ||
                                     contentDisposition?.contains(".torrent", ignoreCase = true) == true
-                            showTorrentSource(url, assumeTorrent = isTorrentDownload)
+                            if (isTorrentDownload) playTorrentSource(url) else showTorrentSource(url)
                         }
                         webViewClient = object : WebViewClient() {
                             // shouldInterceptRequest runs on a background thread, where
@@ -7547,7 +7562,7 @@ class MainActivity : ComponentActivity() {
                                 ) return true
                                 if (radioOnlyMode && !isAllowedMalayalamRadioUrl(url)) return true
                                 if (normalizeTorrentSource(url) != null) {
-                                    showTorrentSource(url)
+                                    playTorrentSource(url)
                                     return true
                                 }
                                 if (handleSpecialUrl(url, view)) {
@@ -7564,7 +7579,7 @@ class MainActivity : ComponentActivity() {
                                 if (isBlockedAdRequest(url) || isSuspiciousAdLandingUrl(url)) return true
                                 if (radioOnlyMode && !isAllowedMalayalamRadioUrl(url)) return true
                                 if (normalizeTorrentSource(url) != null) {
-                                    showTorrentSource(url)
+                                    playTorrentSource(url)
                                     return true
                                 }
                                 if (handleSpecialUrl(url, view)) {
