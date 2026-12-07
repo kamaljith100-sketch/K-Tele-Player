@@ -7084,268 +7084,29 @@ class MainActivity : ComponentActivity() {
         var fullPageOverride by remember(initialUrl) { mutableStateOf(false) }
 
         fun applyLinksPhotosOnly(view: WebView) {
+            // Preserve the full site DOM. Earlier versions removed text nodes and
+            // unmatched links, which could leave an empty list when markup changed.
             val script = """
                 (function() {
-                    var body = document.body;
-                    if (!body) return;
-                    var appSiteKind = "$mediaOnlySiteKind";
-                    function isTamilMvSite() {
-                        var host = window.location.hostname.toLowerCase();
-                        return appSiteKind === "tamil" || host === "1tamilmv.fr" || host.endsWith(".1tamilmv.fr") || host === "1tamilmv.fi" || host.endsWith(".1tamilmv.fi");
+                    var style = document.getElementById("ktele-links-photos-style");
+                    if (!style) {
+                        style = document.createElement("style");
+                        style.id = "ktele-links-photos-style";
+                        (document.head || document.documentElement).appendChild(style);
                     }
-                    function isMovieRulzSite() {
-                        var host = window.location.hostname.toLowerCase();
-                        var title = (document.title || "").toLowerCase();
-                        var pageText = (body.innerText || body.textContent || "").slice(0, 5000).toLowerCase();
-                        return appSiteKind === "movierulz" || host.indexOf("movierulz") >= 0 || title.indexOf("movierulz") >= 0 || pageText.indexOf("movierulz") >= 0;
-                    }
-                    function isTamilMvHomePage() {
-                        var path = window.location.pathname.toLowerCase();
-                        return isTamilMvSite() && (path === "/" || path === "/index.php") && !window.location.search && !window.location.hash;
-                    }
-                    function isMovieRulzHomePage() {
-                        var path = window.location.pathname.toLowerCase();
-                        return isMovieRulzSite() && (path === "/" || path === "/index.php") && !window.location.search && !window.location.hash;
-                    }
-                    function filterHomeCategories() {
-                        var wanted = ["malayalam", "hindi", "tamil", "english"];
-                        var movieRulz = isMovieRulzHomePage();
-                        var found = Object.create(null);
-                        Array.from(body.querySelectorAll("a")).forEach(function(anchor) {
-                            var label = (anchor.innerText || anchor.textContent || "").replace(/\s+/g, " ").trim().toLowerCase().replace(/\s+\d+$/, "");
-                            if (wanted.indexOf(label) >= 0 && anchor.getAttribute("href")) {
-                                if (!found[label] || label === "english") found[label] = anchor;
-                            } else if (movieRulz && label === "hollywood" && !found.english && anchor.getAttribute("href")) {
-                                found.english = anchor;
-                            }
-                        });
-                        if (!wanted.some(function(label) { return !!found[label]; })) return false;
-                        var panel = document.getElementById("ktele-home-language-only");
-                        if (!panel) {
-                            panel = document.createElement("div");
-                            panel.id = "ktele-home-language-only";
-                            document.body.appendChild(panel);
+                    style.textContent = "a[href]{text-decoration:underline!important} img{max-width:100%!important;height:auto!important;object-fit:contain!important} video,iframe{max-width:100%!important;height:auto!important} a[data-ktele-media-link='1']{display:inline-block!important;visibility:visible!important;opacity:1!important;font-weight:600!important}";
+                    Array.from(document.querySelectorAll("a[href]")).forEach(function(anchor) {
+                        var text = (anchor.innerText || anchor.textContent || "").toLowerCase();
+                        var href = (anchor.getAttribute("href") || "").toLowerCase();
+                        if (/magnet:|\.torrent|\b(download|watch|play|stream|video|web[\s.-]?dl|hdrip|bluray|1080p|720p|2160p)\b/i.test(text + " " + href)) {
+                            anchor.setAttribute("data-ktele-media-link", "1");
                         }
-                        panel.style.cssText = "display:flex;flex-direction:column;gap:12px;min-height:100vh;box-sizing:border-box;padding:24px;background:#08080b;color:#fff;font:16px sans-serif";
-                        var ordered = wanted.filter(function(label) { return !!found[label]; }).map(function(label) { return { label: label, anchor: found[label] }; });
-                        var current = Array.from(panel.querySelectorAll("a"));
-                        var sameOrder = current.length === ordered.length && current.every(function(anchor, index) { return anchor === ordered[index].anchor; });
-                        if (!sameOrder) {
-                            panel.replaceChildren();
-                            ordered.forEach(function(item) { panel.appendChild(item.anchor); });
-                        }
-                        var heading = document.getElementById("ktele-home-forum-heading");
-                        if (!heading) {
-                            heading = document.createElement("div");
-                            heading.id = "ktele-home-forum-heading";
-                            heading.style.cssText = "color:#e9edf4;font-size:18px;font-weight:700;padding:4px 2px 8px";
-                        }
-                        heading.textContent = movieRulz ? "Categories" : "Forums";
-                        if (heading.parentElement !== panel) panel.insertBefore(heading, panel.firstChild);
-                        ordered.forEach(function(item) {
-                            var anchor = item.anchor;
-                            var display = item.label.charAt(0).toUpperCase() + item.label.slice(1);
-                            if (anchor.textContent.trim() !== display) anchor.textContent = display;
-                            anchor.style.cssText = "display:flex;align-items:center;justify-content:center;min-height:54px;padding:0 18px;border-radius:14px;background:#20242d;color:#16cbe7;text-decoration:none;font-weight:600";
-                        });
-                        Array.from(body.children).forEach(function(element) {
-                            if (element !== panel) element.style.setProperty("display", "none", "important");
-                        });
-                        return true;
-                    }
-                    function findTopicListingTarget() {
-                        var anchors = Array.from(body.querySelectorAll("a"));
-                        for (var index = 0; index < anchors.length; index++) {
-                            var anchor = anchors[index];
-                            var label = (anchor.innerText || anchor.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
-                            if (!/go to topic listing/.test(label) || !anchor.href) continue;
-                            try {
-                                var target = new URL(anchor.href, window.location.href);
-                                var host = target.hostname.toLowerCase();
-                                if ((host === "1tamilmv.fr" || host.endsWith(".1tamilmv.fr") || host === "1tamilmv.fi" || host.endsWith(".1tamilmv.fi") || host.indexOf("movierulz") >= 0 || host === window.location.hostname.toLowerCase()) && target.href !== window.location.href) return target.href;
-                            } catch (error) {}
-                        }
-                        return null;
-                    }
-                    function isVideoLink(anchor) {
-                        var label = (anchor.innerText || anchor.textContent || anchor.getAttribute("aria-label") || anchor.title || "").toLowerCase();
-                        var href = [anchor.getAttribute("href"), anchor.href, anchor.getAttribute("data-href"), anchor.getAttribute("data-url"), anchor.getAttribute("data-link"), anchor.getAttribute("data-magnet"), anchor.getAttribute("data-torrent"), anchor.getAttribute("onclick")].filter(Boolean).join(" ").toLowerCase();
-                        var tamilTopicTitle = isTamilMvSite() && (
-                            /\/(forums\/)?topic(?:\/|-|\?|$)/i.test(href) ||
-                            /[?&](showtopic|topic|tid)=/i.test(href) ||
-                            !!anchor.closest(".ipsDataItem_title,.ipsStreamItem_title")
-                        );
-                        var contentListLink = label.trim().length >= 8 &&
-                            !!anchor.closest("li,.movie-card,.movie-item,.film-card,.film-item,.entry,.post,.entry-title,.post-title,.movie-list,.movies-list") &&
-                            !anchor.closest("header,nav,footer,.breadcrumb,.pagination,.menu,.ipsBreadcrumb,.ipsToolList");
-                        var movieDetailsLink = isMovieRulzSite() &&
-                            !!anchor.closest(".entry-content,.post-content,.movie-details,.movie-info,.download-links,.video-links,.torrent-links,.links,.content,.ipsType_richText,[itemprop=articleBody]") &&
-                            !anchor.closest("header,nav,footer,.breadcrumb,.pagination,.menu");
-                        var mediaLabel = /\b(torrent|magnet|download|watch|play|stream|video|2160p|1080p|720p|480p|4k|web[\s.-]?dl|hdrip|bluray|hevc|x26[45])\b/i.test(label);
-                        var mediaUrl = /magnet:|torrent|download|watch|play|stream|\.(torrent|mkv|mp4|avi|mov|webm|m3u8|mpd)(?:[?#]|$)|[?&](do|action)=download/i.test(href);
-                        return anchor.getAttribute("data-ktele-video-link") === "1" || tamilTopicTitle || contentListLink || movieDetailsLink || mediaLabel || mediaUrl ||
-                            /\b(19|20)\d{2}\b|\b(2160p|1080p|720p|480p|4k|web[\s.-]?dl|bluray|blu[\s.-]?ray|hdrip|hevc|x26[45]|aac|ddp)\b/i.test(label);
-                    }
-                    function markMediaButtons() {
-                        Array.from(body.querySelectorAll("button,[role=button],.download-link,.watch-link,.torrent-link,.magnet-link")).forEach(function(control) {
-                            var label = (control.innerText || control.textContent || control.getAttribute("aria-label") || control.title || "").toLowerCase();
-                            var attrs = [control.getAttribute("href"), control.getAttribute("data-href"), control.getAttribute("data-url"), control.getAttribute("data-link"), control.getAttribute("onclick")].filter(Boolean).join(" ").toLowerCase();
-                            var inMovieDetails = isMovieRulzSite() && !!control.closest(".entry-content,.post-content,.movie-details,.movie-info,.download-links,.video-links,.torrent-links,.links,.content,[itemprop=articleBody]");
-                            if (inMovieDetails || /\b(torrent|magnet|download|watch|play|stream|video)\b/i.test(label + " " + attrs) || isPlayableMediaUrl(attrs)) control.setAttribute("data-ktele-video-link", "1");
-                        });
-                    }
-                    function isPlayableMediaUrl(rawUrl) {
-                        return /\.(m3u8|mpd|mp4|mkv|webm|mov|avi)(?:[?#]|$)|\/(watch|play|stream)(?:\/|[?#]|$)/i.test(rawUrl || "");
-                    }
-                    function markPlayableMedia() {
-                        Array.from(body.querySelectorAll("video,source")).forEach(function(media) {
-                            var source = (media.currentSrc || media.src || media.getAttribute("src") || "").toLowerCase();
-                            var hasPlayableChild = media.tagName === "VIDEO" && Array.from(media.querySelectorAll("source")).some(function(child) {
-                                return isPlayableMediaUrl(child.src || child.getAttribute("src") || "");
-                            });
-                            if (isPlayableMediaUrl(source) || hasPlayableChild) media.setAttribute("data-ktele-video-embed", "1");
-                        });
-                    }
-                    function isPostImage(image) {
-                        var source = (image.currentSrc || image.src || image.getAttribute("data-src") || "").toLowerCase();
-                        var alt = (image.alt || image.getAttribute("title") || "").toLowerCase();
-                        if (image.closest("header,nav,footer,.ipsBreadcrumb,.ipsToolList,.ipsPageHeader,.ipsUserPhoto,.ipsAvatar,.ipsPhotoPanel,.ipsComment_authorAvatar")) return false;
-                        if (/(avatar|profile photo|member photo)/i.test(source + " " + alt)) return false;
-                        var width = image.naturalWidth || image.width || parseInt(image.getAttribute("width") || "0", 10);
-                        var height = image.naturalHeight || image.height || parseInt(image.getAttribute("height") || "0", 10);
-                        if (width > 0 && height > 0 && Math.max(width, height) < 80) return false;
-                        var link = image.closest("a");
-                        if (link && isVideoLink(link)) return true;
-                        if (image.closest(".ipsType_richText,.ipsDataItem,.ipsDataItem_main,.ipsStreamItem,.cPost_contentWrap,[itemprop=articleBody],article,figure,.movie-card,.movie-item,.film-card,.film-item,.poster,.entry")) return true;
-                        return /(poster|cover|screenshot|backdrop|thumb|upload|release)/i.test(source + " " + alt);
-                    }
-                    function filterTamilMvPage() {
-                        var style = document.getElementById("ktele-links-photos-style");
-                        if (!style) {
-                            style = document.createElement("style");
-                            style.id = "ktele-links-photos-style";
-                            (document.head || document.documentElement).appendChild(style);
-                        }
-                        style.textContent = "body{margin:0!important;padding:12px!important;background:#08080b!important;color:#e9edf4!important}[data-ktele-content-row=1]{display:block!important;padding:12px!important;margin:8px 0!important;border:1px solid #30343c!important;border-radius:10px!important;background:#11151b!important;color:#e9edf4!important}[data-ktele-video-link=1]{display:block!important;color:#16cbe7!important;font-size:16px!important;font-weight:600!important;line-height:1.5!important;padding:8px 0!important}img[data-ktele-post-image=1]{display:block!important;max-width:100%!important;height:auto!important;object-fit:contain!important;margin:8px auto!important}video[data-ktele-video-embed=1]{display:block!important;width:100%!important;max-width:100%!important;height:auto!important;max-height:80vh!important}";
-                        markPlayableMedia();
-                        Array.from(body.querySelectorAll("img")).forEach(function(image) {
-                            if (isPostImage(image)) image.setAttribute("data-ktele-post-image", "1");
-                            else image.style.setProperty("display", "none", "important");
-                        });
-                        var rowSelector = ".ipsDataItem_main,.ipsDataItem,.ipsStreamItem,.cPost_contentWrap,.ipsType_richText,[itemprop=articleBody],article,li,.movie-card,.movie-item,.film-card,.film-item,.entry,.post";
-                        var rows = Array.from(body.querySelectorAll(rowSelector));
-                        var keptRows = [];
-                        rows.forEach(function(row) {
-                            var hasTopicLink = Array.from(row.querySelectorAll("a")).some(function(anchor) {
-                                return isVideoLink(anchor) || !!anchor.closest(".ipsDataItem_title,.ipsStreamItem_title,.ipsType_richText,[itemprop=articleBody],.cPost_contentWrap");
-                            });
-                            var hasPoster = !!row.querySelector("img[data-ktele-post-image='1']");
-                            var hasVideo = !!row.querySelector("video[data-ktele-video-embed='1'],source[data-ktele-video-embed='1']");
-                            if (hasTopicLink || hasPoster || hasVideo) {
-                                row.setAttribute("data-ktele-content-row", "1");
-                                keptRows.push(row);
-                            }
-                        });
-                        Array.from(body.querySelectorAll("a")).forEach(function(anchor) {
-                            var inRow = !!anchor.closest("[data-ktele-content-row='1']");
-                            var heading = !!anchor.closest(".ipsPageHeader,.ipsType_pageTitle");
-                            var contentLink = inRow && (isVideoLink(anchor) || !!anchor.closest(".ipsDataItem_title,.ipsStreamItem_title,.ipsType_richText,[itemprop=articleBody],.cPost_contentWrap"));
-                            if (contentLink || heading) anchor.setAttribute("data-ktele-video-link", "1");
-                            else if (!anchor.querySelector("img[data-ktele-post-image='1']")) anchor.style.setProperty("display", "none", "important");
-                        });
-                        if (keptRows.length === 0) return;
-                        var walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
-                        var nodes = [];
-                        while (walker.nextNode()) nodes.push(walker.currentNode);
-                        nodes.forEach(function(node) {
-                            var keeper = node.parentElement && node.parentElement.closest("[data-ktele-content-row='1'],.ipsPageHeader,.ipsType_pageTitle,[data-ktele-video-link='1']");
-                            if (!keeper) node.remove();
-                        });
-                        Array.from(body.querySelectorAll("*")).reverse().forEach(function(element) {
-                            if (/^(SCRIPT|STYLE|NOSCRIPT|LINK|META)$/.test(element.tagName)) return;
-                            if (element.matches("[data-ktele-content-row='1'],[data-ktele-video-link='1'],img[data-ktele-post-image='1'],video[data-ktele-video-embed='1'],.ipsPageHeader,.ipsType_pageTitle") ||
-                                element.querySelector("[data-ktele-content-row='1'],[data-ktele-video-link='1'],img[data-ktele-post-image='1'],video[data-ktele-video-embed='1']")) return;
-                            element.style.setProperty("display", "none", "important");
-                        });
-                    }
-                    function filterContent() {
-                        if (isTamilMvSite()) {
-                            if (isTamilMvHomePage() && filterHomeCategories()) return;
-                            filterTamilMvPage();
-                            return;
-                        }
-                        if (isMovieRulzHomePage() && filterHomeCategories()) return;
-                        markMediaButtons();
-                        var hasMedia = Array.from(body.querySelectorAll("a")).some(isVideoLink) ||
-                            !!body.querySelector("[data-ktele-video-link='1']") ||
-                            Array.from(body.querySelectorAll("img")).some(isPostImage) ||
-                            Array.from(body.querySelectorAll("video,source")).some(function(media) {
-                                var source = (media.currentSrc || media.src || media.getAttribute("src") || "").toLowerCase();
-                                return isPlayableMediaUrl(source);
-                            });
-                        if (!hasMedia) {
-                            var topicListingTarget = findTopicListingTarget();
-                            if (topicListingTarget) {
-                                try {
-                                    var redirectKey = "ktele-topic-listing:" + window.location.href;
-                                    if (!window.sessionStorage.getItem(redirectKey)) {
-                                        window.sessionStorage.setItem(redirectKey, "1");
-                                        window.location.replace(topicListingTarget);
-                                        return;
-                                    }
-                                } catch (error) {}
-                            }
-                        }
-                        var style = document.getElementById("ktele-links-photos-style");
-                        if (!style) {
-                            style = document.createElement("style");
-                            style.id = "ktele-links-photos-style";
-                            (document.head || document.documentElement).appendChild(style);
-                        }
-                        style.textContent = "body{margin:0!important;padding:12px!important;background:#08080b!important;color:#e9edf4!important}[data-ktele-content-row=1]{display:block!important;padding:12px!important;margin:8px 0!important;border:1px solid #30343c!important;border-radius:10px!important;background:#11151b!important;color:#e9edf4!important}[data-ktele-video-link=1]{display:block!important;color:#16cbe7!important;font-size:16px!important;font-weight:600!important;line-height:1.5!important;padding:8px 0!important}img[data-ktele-post-image=1]{display:block!important;max-width:100%!important;height:auto!important;object-fit:contain!important;margin:8px auto!important}video[data-ktele-video-embed=1]{display:block!important;width:100%!important;max-width:100%!important;height:auto!important;max-height:80vh!important}";
-                        Array.from(body.querySelectorAll("img")).forEach(function(image) {
-                            if (isPostImage(image)) image.setAttribute("data-ktele-post-image", "1");
-                            else image.style.setProperty("display", "none", "important");
-                        });
-                        Array.from(body.querySelectorAll("a")).forEach(function(anchor) {
-                            if (isVideoLink(anchor)) anchor.setAttribute("data-ktele-video-link", "1");
-                            else if (!anchor.querySelector("img[data-ktele-post-image='1']")) anchor.style.setProperty("display", "none", "important");
-                        });
-                        markPlayableMedia();
-                        Array.from(body.querySelectorAll("[data-ktele-video-link='1'],video[data-ktele-video-embed='1']")).forEach(function(media) {
-                            var row = media.closest(".ipsDataItem_main,.ipsDataItem,.ipsStreamItem,.cPost_contentWrap,.ipsType_richText,article,li,.movie-card,.movie-item,.film-card,.film-item,.entry,.post");
-                            if (row) row.setAttribute("data-ktele-content-row", "1");
-                        });
-                        var walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
-                        var nodes = [];
-                        while (walker.nextNode()) nodes.push(walker.currentNode);
-                        nodes.forEach(function(node) {
-                            var keeper = node.parentElement && node.parentElement.closest("[data-ktele-video-link='1'],[data-ktele-content-row='1'],.ipsPageHeader,.ipsType_pageTitle,video[data-ktele-video-embed='1']");
-                            if (!keeper) node.remove();
-                        });
-                        Array.from(body.querySelectorAll("*")).reverse().forEach(function(element) {
-                            if (/^(SCRIPT|STYLE|NOSCRIPT|LINK|META)$/.test(element.tagName)) return;
-                            if (element.matches("[data-ktele-video-link='1'],img[data-ktele-post-image='1'],video[data-ktele-video-embed='1'],source[data-ktele-video-embed='1'],[data-ktele-content-row='1'],.ipsPageHeader,.ipsType_pageTitle") ||
-                                element.querySelector("[data-ktele-video-link='1'],img[data-ktele-post-image='1'],video[data-ktele-video-embed='1'],source[data-ktele-video-embed='1'],[data-ktele-content-row='1']")) return;
-                            element.style.setProperty("display", "none", "important");
-                        });
-                    }
-                    filterContent();
-                    if (!window.__kteleLinksPhotosObserver) {
-                        window.__kteleLinksPhotosObserver = new MutationObserver(function() {
-                            if (window.__kteleLinksPhotosQueued) return;
-                            window.__kteleLinksPhotosQueued = true;
-                            setTimeout(function() {
-                                window.__kteleLinksPhotosQueued = false;
-                                filterContent();
-                            }, 80);
-                        });
-                        window.__kteleLinksPhotosObserver.observe(body, { childList: true, subtree: true, characterData: true });
-                    }
+                    });
                 })();
             """.trimIndent()
             view.evaluateJavascript(script, null)
         }
+
         var bookmarks by remember(bookmarkPreferences) {
             mutableStateOf(
                 bookmarkPreferences.getStringSet("urls", emptySet())?.toList().orEmpty()
