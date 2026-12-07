@@ -7168,8 +7168,8 @@ class MainActivity : ComponentActivity() {
                         return null;
                     }
                     function isVideoLink(anchor) {
-                        var href = (anchor.getAttribute("href") || "").toLowerCase();
-                        var label = (anchor.innerText || anchor.textContent || "").toLowerCase();
+                        var label = (anchor.innerText || anchor.textContent || anchor.getAttribute("aria-label") || anchor.title || "").toLowerCase();
+                        var href = [anchor.getAttribute("href"), anchor.href, anchor.getAttribute("data-href"), anchor.getAttribute("data-url"), anchor.getAttribute("data-link"), anchor.getAttribute("data-magnet"), anchor.getAttribute("data-torrent"), anchor.getAttribute("onclick")].filter(Boolean).join(" ").toLowerCase();
                         var tamilTopicTitle = isTamilMvSite() && (
                             /\/(forums\/)?topic(?:\/|-|\?|$)/i.test(href) ||
                             /[?&](showtopic|topic|tid)=/i.test(href) ||
@@ -7178,9 +7178,21 @@ class MainActivity : ComponentActivity() {
                         var contentListLink = label.trim().length >= 8 &&
                             !!anchor.closest("li,.movie-card,.movie-item,.film-card,.film-item,.entry,.post,.entry-title,.post-title,.movie-list,.movies-list") &&
                             !anchor.closest("header,nav,footer,.breadcrumb,.pagination,.menu,.ipsBreadcrumb,.ipsToolList");
-                        return anchor.getAttribute("data-ktele-video-link") === "1" || tamilTopicTitle || contentListLink || href.indexOf("magnet:") === 0 ||
-                            /\.(torrent|mkv|mp4|avi|mov|webm|m3u8|mpd)(?:[?#]|$)|\/download(?:\/|[?#]|$)|[?&](do|action)=download|\/(forums\/)?topic(?:\/|-|\?|$)|[?&](showtopic|topic|tid)=|\/(watch|play|stream)\//i.test(href) ||
+                        var movieDetailsLink = isMovieRulzSite() &&
+                            !!anchor.closest(".entry-content,.post-content,.movie-details,.movie-info,.download-links,.video-links,.torrent-links,.links,.content,.ipsType_richText,[itemprop=articleBody]") &&
+                            !anchor.closest("header,nav,footer,.breadcrumb,.pagination,.menu");
+                        var mediaLabel = /\b(torrent|magnet|download|watch|play|stream|video|2160p|1080p|720p|480p|4k|web[\s.-]?dl|hdrip|bluray|hevc|x26[45])\b/i.test(label);
+                        var mediaUrl = /magnet:|torrent|download|watch|play|stream|\.(torrent|mkv|mp4|avi|mov|webm|m3u8|mpd)(?:[?#]|$)|[?&](do|action)=download/i.test(href);
+                        return anchor.getAttribute("data-ktele-video-link") === "1" || tamilTopicTitle || contentListLink || movieDetailsLink || mediaLabel || mediaUrl ||
                             /\b(19|20)\d{2}\b|\b(2160p|1080p|720p|480p|4k|web[\s.-]?dl|bluray|blu[\s.-]?ray|hdrip|hevc|x26[45]|aac|ddp)\b/i.test(label);
+                    }
+                    function markMediaButtons() {
+                        Array.from(body.querySelectorAll("button,[role=button],.download-link,.watch-link,.torrent-link,.magnet-link")).forEach(function(control) {
+                            var label = (control.innerText || control.textContent || control.getAttribute("aria-label") || control.title || "").toLowerCase();
+                            var attrs = [control.getAttribute("href"), control.getAttribute("data-href"), control.getAttribute("data-url"), control.getAttribute("data-link"), control.getAttribute("onclick")].filter(Boolean).join(" ").toLowerCase();
+                            var inMovieDetails = isMovieRulzSite() && !!control.closest(".entry-content,.post-content,.movie-details,.movie-info,.download-links,.video-links,.torrent-links,.links,.content,[itemprop=articleBody]");
+                            if (inMovieDetails || /\b(torrent|magnet|download|watch|play|stream|video)\b/i.test(label + " " + attrs) || isPlayableMediaUrl(attrs)) control.setAttribute("data-ktele-video-link", "1");
+                        });
                     }
                     function isPlayableMediaUrl(rawUrl) {
                         return /\.(m3u8|mpd|mp4|mkv|webm|mov|avi)(?:[?#]|$)|\/(watch|play|stream)(?:\/|[?#]|$)/i.test(rawUrl || "");
