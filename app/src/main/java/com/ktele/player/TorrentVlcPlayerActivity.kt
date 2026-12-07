@@ -1,0 +1,634 @@
+package com.ktele.player
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.media.AudioManager
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.SeekBar
+import android.widget.TextView
+import android.widget.Toast
+import org.videolan.libvlc.LibVLC
+import org.videolan.libvlc.Media
+import org.videolan.libvlc.MediaPlayer
+import org.videolan.libvlc.util.VLCVideoLayout
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.io.RandomAccessFile
+import com.github.se_bastiaan.torrentstream.Torrent
+import fi.iki.elonen.NanoHTTPD
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+class TorrentVlcPlayerActivity : Activity() {
+    private var libVlc: LibVLC? = null
+    private var player: MediaPlayer? = null
+    private var streamServer: TorrentVlcStreamServer? = null
+    private val ui = Handler(Looper.getMainLooper())
+    private var dragging = false
+    private var passthrough = false
+    private var streamUrl: String? = null
+    private var videoLayout: VLCVideoLayout? = null
+    private var selectedSubtitleTrack = -1
+    private var selectedSubtitleName: String? = null
+    private var fillScreen = false
+    private var subtitleColorName = "White"
+    private val subtitleColorValues = linkedMapOf(
+        "White" to "16777215",
+        "Yellow" to "16776960",
+        "Cyan" to "65535",
+        "Green" to "65280"
+    )
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density).toInt()
+
+    private fun pill(text: String, textSize: Float = 15f): TextView =
+        TextView(this).apply {
+            this.text = text
+            setTextColor(Color.WHITE)
+            this.textSize = textSize
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = GradientDrawable().apply {
+                setColor(0xCC202124.toInt())
+                cornerRadius = dp(24).toFloat()
+                setStroke(dp(1), 0x66888888)
+            }
+            isClickable = true
+            isFocusable = true
+        }
+
+    @Suppress("DEPRECATION")
+    private fun enterImmersiveMode() {
+        window.decorView.systemUiVisibility = (
+            View.SYSTEM_UI_FLAG_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            )
+    }
+
+    private fun makeMedia(vlc: LibVLC, url: String): Media =
+        Media(vlc, Uri.parse(url)).apply {
+            addOption(":freetype-color=${subtitleColorValues[subtitleColorName] ?: "16777215"}")
+            addOption(":freetype-outline-color=0")
+            addOption(":freetype-outline-thickness=3")
+        }
+
+    private fun applyVideoAspect(mp: MediaPlayer) {
+        if (!fillScreen) {
+            mp.setAspectRatio(null)
+            return
+        }
+        val width = videoLayout?.width?.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+        val height = videoLayout?.height?.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+        fun gcd(a: Int, b: Int): Int = if (b == 0) a else gcd(b, a % b)
+        val divisor = gcd(width, height).coerceAtLeast(1)
+        mp.setAspectRatio("${width / divisor}:${height / divisor}")
+    }
+
+    private fun createVideoPlayer(
+        url: String,
+        resumeAtMs: Long = 0L,
+        resumePlaying: Boolean = true,
+        subtitleTrack: Int = selectedSubtitleTrack
+    ) {
+        val video = videoLayout ?: return
+        player?.let { old ->
+            runCatching { old.stop() }
+            runCatching { old.detachViews() }
+            runCatching { old.release() }
+        }
+        runCatching { libVlc?.release() }
+
+        val vlc = LibVLC(this, arrayListOf(
+            "--network-caching=3000",
+            "--file-caching=2000",
+            "--avcodec-hw=any",
+            "--freetype-color=${subtitleColorValues[subtitleColorName] ?: "16777215"}",
+            "--freetype-outline-color=0",
+            "--freetype-outline-thickness=3"
+        ))
+        libVlc = vlc
+        val mp = MediaPlayer(vlc)
+        player = mp
+        mp.attachViews(video, null, false, false)
+        mp.setEventListener { event ->
+            if (event.type == MediaPlayer.Event.Playing) {
+                ui.post {
+                    if (player !== mp) return@post
+                    runCatching { applyVideoAspect(mp) }
+                    if (resumeAtMs > 0L) runCatching { mp.time = resumeAtMs }
+                    val trackId = selectedSubtitleName
+                        ?.let { name -> mp.spuTracks?.firstOrNull { it.name == name }?.id }
+                        ?: subtitleTrack
+                    if (trackId >= 0) {
+                        runCatching { mp.setSpuTrack(trackId) }
+                        selectedSubtitleTrack = trackId
+                    }
+                    if (!resumePlaying) runCatching { mp.pause() }
+                }
+            }
+        }
+        val media = makeMedia(vlc, url)
+        mp.media = media
+        media.release()
+        mp.play()
+    }
+
+    private fun changeSubtitleColor(name: String) {
+        subtitleColorName = name
+        getSharedPreferences("player_settings", MODE_PRIVATE)
+            .edit().putString("subtitle_color", name).apply()
+        val mp = player ?: return
+        val url = streamUrl ?: return
+        val position = mp.time.coerceAtLeast(0L)
+        val wasPlaying = mp.isPlaying
+        val activeTrack = mp.spuTrack
+        mp.spuTracks?.firstOrNull { it.id == activeTrack }?.let {
+            selectedSubtitleTrack = it.id
+            selectedSubtitleName = it.name
+        }
+        try {
+            createVideoPlayer(url, position, wasPlaying, selectedSubtitleTrack)
+        } catch (e: Throwable) {
+            Toast.makeText(this, "Subtitle color could not be changed: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun fmt(ms: Long): String {
+        val s = ms / 1000
+        val h = s / 3600; val m = (s % 3600) / 60; val sec = s % 60
+        return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%02d:%02d".format(m, sec)
+    }
+
+    private fun pick(title: String, tracks: Array<MediaPlayer.TrackDescription>?, set: (Int) -> Unit) {
+        if (tracks == null || tracks.isEmpty()) {
+            Toast.makeText(this, "Tracks ഇല്ല", Toast.LENGTH_SHORT).show(); return
+        }
+        AlertDialog.Builder(this@PlayerActivity).setTitle(title)
+            .setItems(tracks.map { it.name ?: "Track ${it.id}" }.toTypedArray()) { _, i -> set(tracks[i].id) }
+            .show()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        subtitleColorName = getSharedPreferences("player_settings", MODE_PRIVATE)
+            .getString("subtitle_color", "White")
+            ?.takeIf { it in subtitleColorValues }
+            ?: "White"
+        enterImmersiveMode()
+        window.decorView.setOnSystemUiVisibilityChangeListener { enterImmersiveMode() }
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
+        val video = VLCVideoLayout(this)
+        videoLayout = video
+        val status = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            textSize = 16f
+            setPadding(dp(20), dp(12), dp(20), dp(12))
+            setBackgroundColor(0xAA000000.toInt())
+        }
+        val seek = SeekBar(this).apply { max = 1000 }
+        val time = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            text = "--:-- / --:--"
+            textSize = 12f
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val bBack = pill("‹")
+        val title = TextView(this).apply {
+            text = TorrentVlcSession.title.ifBlank { "Now Playing" }
+            setTextColor(Color.WHITE)
+            textSize = 16f
+            maxLines = 1
+            setPadding(dp(14), 0, dp(8), 0)
+        }
+        val bPlay = pill("Ⅱ", 22f)
+        val bBack10 = pill("↶ 10")
+        val bForward10 = pill("10 ↷")
+        val bAudio = pill("Audio")
+        val bTracks = pill("Tracks")
+        val bSubs = pill("Subtitles")
+        val bColor = pill("Color")
+        val bFit = pill("Aspect: Fit")
+        val bLock = pill("Lock")
+        val unlock = pill("🔒 Locked · Tap to unlock").apply { visibility = View.GONE }
+        val gestureHint = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setPadding(dp(18), dp(12), dp(18), dp(12))
+            background = GradientDrawable().apply {
+                setColor(0xDD101010.toInt())
+                cornerRadius = dp(18).toFloat()
+            }
+            visibility = View.GONE
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(18), dp(12), dp(18), dp(12))
+            setBackgroundColor(0xCC101010.toInt())
+            addView(bBack, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+            addView(title, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        }
+        val center = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            addView(bBack10, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(28) })
+            addView(bPlay, LinearLayout.LayoutParams(dp(72), dp(72)))
+            addView(bForward10, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(28) })
+        }
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            listOf(bAudio, bTracks, bSubs, bColor).forEach {
+                addView(it, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply {
+                    marginStart = dp(4)
+                    marginEnd = dp(4)
+                })
+            }
+        }
+        val actions2 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            addView(bFit, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(6) })
+            addView(bLock, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(6) })
+        }
+        val bottom = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xDD101010.toInt())
+            setPadding(dp(22), dp(8), dp(22), dp(12))
+            addView(seek, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(time, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(actions, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+            addView(actions2, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
+        }
+        val controls = FrameLayout(this).apply {
+            addView(header, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
+            addView(center, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
+            addView(bottom, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+        }
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            addView(video, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(controls, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(gestureHint, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
+            addView(unlock, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
+                topMargin = dp(14)
+                marginEnd = dp(16)
+            })
+            addView(status, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        }
+        setContentView(root)
+        var controlsLocked = false
+        fun toggleControls() {
+            if (!controlsLocked) {
+                controls.visibility = if (controls.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            }
+        }
+        val audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
+        val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        var downX = 0f
+        var downY = 0f
+        var startBrightness = 0.5f
+        var startVolume = 0
+        var adjusting = false
+        video.setOnTouchListener { view, event ->
+            if (controlsLocked) return@setOnTouchListener true
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    downX = event.x
+                    downY = event.y
+                    adjusting = false
+                    startVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                    val windowBrightness = window.attributes.screenBrightness
+                    startBrightness = if (windowBrightness >= 0f) {
+                        windowBrightness
+                    } else {
+                        runCatching {
+                            Settings.System.getInt(contentResolver, Settings.System.SCREEN_BRIGHTNESS) / 255f
+                        }.getOrDefault(0.5f)
+                    }
+                    true
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    val dx = event.x - downX
+                    val dy = event.y - downY
+                    if (!adjusting && abs(dy) > dp(20) && abs(dy) > abs(dx)) adjusting = true
+                    if (adjusting) {
+                        val fraction = (-dy / view.height.coerceAtLeast(1)).coerceIn(-1f, 1f)
+                        if (downX < view.width / 2f) {
+                            val value = (startBrightness + fraction).coerceIn(0.05f, 1f)
+                            val params = window.attributes
+                            params.screenBrightness = value
+                            window.attributes = params
+                            gestureHint.text = "Brightness ${(value * 100).roundToInt()}%"
+                        } else {
+                            val volume = (startVolume + fraction * maxVolume).roundToInt().coerceIn(0, maxVolume)
+                            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, volume, 0)
+                            gestureHint.text = "Volume ${(volume * 100f / maxVolume).roundToInt()}%"
+                        }
+                        gestureHint.visibility = View.VISIBLE
+                    }
+                    true
+                }
+                android.view.MotionEvent.ACTION_UP -> {
+                    if (adjusting) {
+                        ui.postDelayed({ gestureHint.visibility = View.GONE }, 1_000)
+                    } else {
+                        toggleControls()
+                    }
+                    true
+                }
+                android.view.MotionEvent.ACTION_CANCEL -> true
+                else -> true
+            }
+        }
+        unlock.setOnClickListener {
+            controlsLocked = false
+            unlock.visibility = View.GONE
+            controls.visibility = View.VISIBLE
+        }
+
+        val currentTorrent = TorrentVlcSession.torrent
+        val videoFile = TorrentVlcSession.videoFile
+        if (currentTorrent == null || videoFile == null || !videoFile.isFile) {
+            status.visibility = View.VISIBLE
+            status.text = "Torrent player session is unavailable. Open the magnet link again."
+            return
+        }
+        try {
+            val currentSize = TorrentVlcSession.size.takeIf { it > 0L } ?: videoFile.length()
+            val localServer = TorrentVlcStreamServer(currentTorrent, videoFile, currentSize)
+            localServer.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
+            streamServer = localServer
+            val url = "http://127.0.0.1:" + localServer.listeningPort + "/video"
+            status.visibility = View.GONE
+            streamUrl = url
+            createVideoPlayer(url)
+                val hideControls = object : Runnable {
+                    override fun run() {
+                        if (player?.isPlaying == true && !dragging) controls.visibility = View.GONE
+                    }
+                }
+                fun scheduleControlsHide() {
+                    ui.removeCallbacks(hideControls)
+                    if (player?.isPlaying == true) ui.postDelayed(hideControls, 4_000)
+                }
+                fun updatePlayButton() {
+                    bPlay.text = if (player?.isPlaying == true) "Ⅱ" else "▶"
+                }
+                bBack.setOnClickListener { finish() }
+                bFit.setOnClickListener {
+                    fillScreen = !fillScreen
+                    player?.let { applyVideoAspect(it) }
+                    bFit.text = if (fillScreen) "Aspect: Fill" else "Aspect: Fit"
+                }
+                bLock.setOnClickListener {
+                    controlsLocked = true
+                    controls.visibility = View.GONE
+                    unlock.visibility = View.VISIBLE
+                }
+                bPlay.setOnClickListener {
+                    player?.let { if (it.isPlaying) it.pause() else it.play() }
+                    updatePlayButton()
+                    controls.visibility = View.VISIBLE
+                    scheduleControlsHide()
+                }
+                fun seekBy(deltaMs: Long) {
+                    val mp = player ?: return
+                    val length = mp.length
+                    if (length <= 0L) return
+                    time.text = "Seeking…"
+                    mp.time = (mp.time + deltaMs).coerceIn(0L, length)
+                    controls.visibility = View.VISIBLE
+                    scheduleControlsHide()
+                }
+                bBack10.setOnClickListener { seekBy(-10_000L) }
+                bForward10.setOnClickListener { seekBy(10_000L) }
+                // Stereo: VLC ശബ്ദം ഡീകോഡ് ചെയ്ത് ഫോൺ/ഹെഡ്‌ഫോണിൽ. Dolby: HDMI/receiver-ലേക്ക് E-AC-3 passthrough
+                bAudio.setOnClickListener {
+                    passthrough = !passthrough
+                    player?.setAudioDigitalOutputEnabled(passthrough)
+                    bAudio.text = if (passthrough) "Dolby" else "Stereo"
+                }
+                bTracks.setOnClickListener {
+                    pick("Audio track", player?.audioTracks) { id -> player?.setAudioTrack(id) }
+                }
+                bSubs.setOnClickListener {
+                    val tracks = player?.spuTracks
+                    pick("Subtitles", tracks) { id ->
+                        selectedSubtitleTrack = id
+                        selectedSubtitleName = tracks?.firstOrNull { it.id == id }?.name
+                        player?.setSpuTrack(id)
+                    }
+                }
+                bColor.setOnClickListener {
+                    val colors = subtitleColorValues.keys.toTypedArray()
+                    AlertDialog.Builder(this@PlayerActivity)
+                        .setTitle("Subtitle text color")
+                        .setSingleChoiceItems(colors, colors.indexOf(subtitleColorName)) { dialog, which ->
+                            val selected = colors[which]
+                            changeSubtitleColor(selected)
+                            Toast.makeText(this@PlayerActivity, "Subtitle color: $selected", Toast.LENGTH_SHORT).show()
+                            dialog.dismiss()
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                }
+                seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {}
+                    override fun onStartTrackingTouch(s: SeekBar?) { dragging = true }
+                    override fun onStopTrackingTouch(s: SeekBar?) {
+                        dragging = false
+                        time.text = "Seeking…"
+                        player?.position = (s?.progress ?: 0) / 1000f
+                        scheduleControlsHide()
+                    }
+                })
+                updatePlayButton()
+                ui.post(object : Runnable {
+                    override fun run() {
+                        val mp = player
+                        val len = mp?.length ?: 0L
+                        if (mp != null && len > 0 && !dragging) {
+                            seek.progress = (mp.time * 1000 / len).toInt()
+                            time.text = fmt(mp.time) + " / " + fmt(len)
+                        }
+                        ui.postDelayed(this, 500)
+                    }
+                })
+                scheduleControlsHide()
+            } catch (e: Exception) {
+            status.visibility = View.VISIBLE
+            status.text = "Error: " + (e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    override fun onDestroy() {
+        ui.removeCallbacksAndMessages(null)
+        player?.let { mp ->
+            runCatching { mp.stop() }
+            runCatching { mp.detachViews() }
+            runCatching { mp.release() }
+        }
+        player = null
+        runCatching { libVlc?.release() }
+        libVlc = null
+        runCatching { streamServer?.stop() }
+        streamServer = null
+        if (isFinishing && !isChangingConfigurations) TorrentVlcSession.stopAndClear()
+        super.onDestroy()
+    }
+}
+
+internal object TorrentVlcSession {
+    @Volatile var torrent: Torrent? = null
+    @Volatile var videoFile: File? = null
+    @Volatile var size: Long = 0L
+    @Volatile var title: String = ""
+    @Volatile var stopTorrent: (() -> Unit)? = null
+
+    fun open(source: Torrent, file: File, fileSize: Long, videoTitle: String, onStop: () -> Unit) {
+        torrent = source
+        videoFile = file
+        size = fileSize
+        title = videoTitle
+        stopTorrent = onStop
+    }
+
+    fun stopAndClear() {
+        val callback = stopTorrent
+        torrent = null
+        videoFile = null
+        size = 0L
+        title = ""
+        stopTorrent = null
+        runCatching { callback?.invoke() }
+    }
+}
+
+private class TorrentVlcStreamServer(
+    private val torrent: Torrent,
+    private val videoFile: File,
+    fileSize: Long
+) : NanoHTTPD("127.0.0.1", 0) {
+    private val contentSize = maxOf(fileSize, videoFile.length())
+
+    override fun serve(session: IHTTPSession): Response {
+        if (contentSize <= 0L) {
+            return newFixedLengthResponse(Response.Status.INTERNAL_ERROR, "text/plain", "Torrent file size is not ready")
+        }
+        val rangeHeader = session.headers["range"]
+        var start = 0L
+        var end = contentSize - 1L
+        if (!rangeHeader.isNullOrBlank()) {
+            if (!rangeHeader.startsWith("bytes=")) {
+                return newFixedLengthResponse(Response.Status.RANGE_NOT_SATISFIABLE, "text/plain", "")
+            }
+            val parts = rangeHeader.removePrefix("bytes=").split("-", limit = 2)
+            val left = parts.getOrNull(0).orEmpty().trim()
+            val right = parts.getOrNull(1).orEmpty().trim()
+            if (left.isBlank()) {
+                val suffix = right.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+                start = (contentSize - suffix).coerceAtLeast(0L)
+            } else {
+                start = left.toLongOrNull() ?: 0L
+                end = right.toLongOrNull() ?: end
+            }
+        }
+        if (start >= contentSize || end < start) {
+            val response = newFixedLengthResponse(Response.Status.RANGE_NOT_SATISFIABLE, "text/plain", "")
+            response.addHeader("Content-Range", "bytes */" + contentSize)
+            return response
+        }
+        end = end.coerceAtMost(contentSize - 1L)
+        val length = end - start + 1L
+        val responseStatus = if (rangeHeader.isNullOrBlank()) Response.Status.OK else Response.Status.PARTIAL_CONTENT
+        val response = newFixedLengthResponse(
+            responseStatus,
+            "application/octet-stream",
+            TorrentPieceInputStream(torrent, videoFile, start, length),
+            length
+        )
+        response.addHeader("Accept-Ranges", "bytes")
+        if (!rangeHeader.isNullOrBlank()) response.addHeader("Content-Range", "bytes " + start + "-" + end + "/" + contentSize)
+        return response
+    }
+}
+
+private class TorrentPieceInputStream(
+    private val torrent: Torrent,
+    private val file: File,
+    start: Long,
+    private var remaining: Long
+) : InputStream() {
+    private var position = start
+    private var randomAccessFile: RandomAccessFile? = null
+    private val pieceLength = runCatching {
+        torrent.getTorrentHandle().torrentFile().pieceLength().toLong()
+    }.getOrDefault(0L)
+    private var lastPriorityPiece = -1L
+    private var lastPriorityUpdateMs = 0L
+
+    override fun read(): Int {
+        val one = ByteArray(1)
+        return if (read(one, 0, 1) <= 0) -1 else one[0].toInt() and 0xFF
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (length == 0) return 0
+        if (remaining <= 0L) return -1
+        val pieceOffset = if (pieceLength > 0L) (position / pieceLength) * pieceLength else position
+        var waitedMs = 0L
+        while (!torrent.hasBytes(pieceOffset)) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (pieceOffset != lastPriorityPiece || now - lastPriorityUpdateMs >= 1_000L) {
+                torrent.setInterestedBytes(position)
+                lastPriorityPiece = pieceOffset
+                lastPriorityUpdateMs = now
+            }
+            try {
+                Thread.sleep(75L)
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw IOException("Torrent streaming was interrupted", e)
+            }
+            waitedMs += 75L
+            if (waitedMs > 180_000L) throw IOException("Timed out waiting for torrent data")
+        }
+        val untilPieceEnd = if (pieceLength > 0L) pieceLength - (position % pieceLength) else length.toLong()
+        val chunkLength = minOf(length.toLong(), remaining, untilPieceEnd).toInt()
+        val fileReader = randomAccessFile ?: RandomAccessFile(file, "r").also { randomAccessFile = it }
+        fileReader.seek(position)
+        val count = fileReader.read(buffer, offset, chunkLength)
+        if (count <= 0) throw IOException("Torrent piece is marked ready but its file bytes are unavailable")
+        position += count.toLong()
+        remaining -= count.toLong()
+        return count
+    }
+
+    override fun close() {
+        randomAccessFile?.close()
+        randomAccessFile = null
+    }
+}
