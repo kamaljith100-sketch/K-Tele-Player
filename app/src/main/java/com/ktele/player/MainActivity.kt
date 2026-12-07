@@ -2773,56 +2773,11 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
                             posterLink.appendChild(img);
                             card.appendChild(posterLink);
                         }
-                        var title = document.createElement("div");
-                        title.textContent = detail.title || item.label;
-                        title.style.cssText = "padding:2px;color:#f3f6fc;font-size:16px;font-weight:700;line-height:1.4;overflow-wrap:anywhere";
-                        card.appendChild(title);
-                        (detail.magnets || []).forEach(function(link) {
-                            var href = typeof link === "string" ? link : link.href;
-                            if (href && !cardLinkSet[href]) {
-                                cardLinkSet[href] = true;
-                                addMediaLink(card,{href:href,label:typeof link === "string" ? "" : link.label,source:item.source},"magnet");
-                            }
-                        });
-                        (detail.videos || []).forEach(function(link) {
-                            var href = typeof link === "string" ? link : link.href;
-                            if (href && !cardLinkSet[href]) {
-                                cardLinkSet[href] = true;
-                                addMediaLink(card,{href:href,label:typeof link === "string" ? "" : link.label,source:item.source},"video");
-                            }
-                        });
-                        torrentLinks.forEach(function(link) {
-                            if (link.source === item.source && !cardLinkSet[link.href]) {
-                                cardLinkSet[link.href] = true;
-                                addMediaLink(card,link,"magnet");
-                            }
-                        });
-                        videoLinks.forEach(function(link) {
-                            if (link.source === item.source && !cardLinkSet[link.href]) {
-                                cardLinkSet[link.href] = true;
-                                addMediaLink(card,link,"video");
-                            }
-                        });
+                        var titleLink = makeLink({href:item.href,label:detail.title || item.label,source:item.source},"display:block;padding:2px;color:#f3f6fc!important;font-size:16px;font-weight:700;line-height:1.4;overflow-wrap:anywhere;text-decoration:none!important;cursor:pointer");
+                        card.appendChild(titleLink);
                         releaseGrid.appendChild(card);
                     });
                     panel.appendChild(releaseGrid);
-                    var extraLinksCard = null;
-                    function addExtraLink(item, type) {
-                        if (cardLinkSet[item.href]) return;
-                        cardLinkSet[item.href] = true;
-                        if (!extraLinksCard) {
-                            extraLinksCard = document.createElement("article");
-                            extraLinksCard.style.cssText = "display:flex;flex-direction:column;gap:10px;width:100%;box-sizing:border-box;border-radius:12px;background:#202630;padding:12px";
-                            var extraTitle = document.createElement("div");
-                            extraTitle.textContent = "Additional links";
-                            extraTitle.style.cssText = "color:#f3f6fc;font-size:16px;font-weight:700";
-                            extraLinksCard.appendChild(extraTitle);
-                        }
-                        addMediaLink(extraLinksCard,item,type);
-                    }
-                    torrentLinks.forEach(function(item) { addExtraLink(item,"magnet"); });
-                    videoLinks.forEach(function(item) { addExtraLink(item,"video"); });
-                    if (extraLinksCard) panel.appendChild(extraLinksCard);
                 } else {
                     posters.forEach(function(item) {
                         var card = document.createElement("article");
