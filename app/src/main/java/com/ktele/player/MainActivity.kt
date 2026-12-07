@@ -7481,6 +7481,14 @@ class MainActivity : ComponentActivity() {
         val defaultMovieForumBookmark = "https://www.1tamilmv.fr/index.php?/forums/forum/36-web-hd-itunes-hd-bluray/"
         val defaultTamilMvHomeBookmark = "https://www.1tamilmv.fr/"
         val defaultVideoSiteBookmark = "https://www.5movierulz.diamonds/"
+        val languageCategoryLinks = listOf(
+            "Tamil" to "https://www.1tamilmv.fr/index.php?/forums/forum/11-web-hd-itunes-hd-bluray/",
+            "Telugu" to "https://www.1tamilmv.fr/index.php?/forums/forum/24-web-hd-itunes-hd-bluray/",
+            "Hindi" to "https://www.1tamilmv.fr/index.php?/forums/forum/58-web-hd-itunes-hd-bluray/",
+            "Malayalam" to "https://www.1tamilmv.fr/index.php?/forums/forum/36-web-hd-itunes-hd-bluray/",
+            "Kannada" to "https://www.1tamilmv.fr/index.php?/forums/forum/69-web-hd-itunes-hd-bluray/",
+            "English" to "https://www.1tamilmv.fr/index.php?/forums/forum/49-web-hd-itunes-hd-bluray/"
+        )
         val initialUrl = selectedBrowserUrl ?: "https://www.google.com"
 
         fun isTamilMvPage(rawUrl: String): Boolean {
@@ -7704,24 +7712,30 @@ class MainActivity : ComponentActivity() {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text("Quick links", style = MaterialTheme.typography.titleMedium)
                         Spacer(modifier = Modifier.height(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = { openUrl(defaultTamilMvHomeBookmark, null) },
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-                            ) { Text("1TamilMV", maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                            Button(
-                                onClick = { openUrl(defaultVideoSiteBookmark, null) },
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-                            ) { Text("5MovieRulz", maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
                         Button(
-                            onClick = { openUrl(defaultMovieForumBookmark, null) },
+                            onClick = { openUrl(defaultVideoSiteBookmark, null) },
                             modifier = Modifier.fillMaxWidth(),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
-                        ) { Text("WEB-HD / iTunes-HD / BluRay", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        ) { Text("5MovieRulz", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        languageCategoryLinks.chunked(2).forEachIndexed { index, rowLinks ->
+                            if (index > 0) Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                rowLinks.forEach { (language, url) ->
+                                    Button(
+                                        onClick = { openUrl(url, null) },
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                                    ) {
+                                        Text(language, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                                if (rowLinks.size == 1) Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.height(16.dp))
