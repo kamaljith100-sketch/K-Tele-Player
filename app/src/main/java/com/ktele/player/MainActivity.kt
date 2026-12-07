@@ -2286,25 +2286,55 @@ private const val TORRENT_LINK_HOOK = """
 """
 private const val LANGUAGE_CATEGORY_MENU_HOOK = """
 (function() {
-    function extractDirectTorrent(value) {
+    function candidateUrl(value) {
+        if (!value) return "";
+        var raw = String(value).replace(/&amp;/gi, "&").replace(/&#x26;/gi, "&").replace(/&#38;/gi, "&").trim();
+        if (!raw || raw === "#" || /^javascript:/i.test(raw)) return "";
+        var assigned = raw.match(/(?:window\.)?location(?:\.href)?\s*=\s*["']([^"']+)/i) || raw.match(/(?:window\.)?open\(\s*["']([^"']+)/i);
+        if (assigned) raw = assigned[1];
+        if (/^magnet:/i.test(raw)) return raw;
+        var embedded = raw.match(/https?:\/\/[^"'\x60<>\s)]+|(?:^|[=(["'])\/[^"'\x60<>\s)]+/i);
+        if (embedded && !/^(?:javascript:|#)/i.test(embedded[0])) raw = embedded[0].replace(/^[=(["']/, "");
+        try { return new URL(raw, window.location.href).href; } catch (error) { return ""; }
+    }
+
+    function directTorrentUrl(value) {
         if (!value) return "";
         var raw = String(value).replace(/&amp;/gi, "&").replace(/&#x26;/gi, "&").replace(/&#38;/gi, "&");
         var magnet = raw.match(/magnet:\?[^"'\x60<>\s)]+/i);
         if (magnet) return magnet[0];
         var torrent = raw.match(/(?:https?:\/\/|\/)[^"'\x60<>\s)]+?\.torrent(?:[?#][^"'\x60<>\s)]*)?/i);
         if (torrent) return torrent[0];
-        var trimmed = raw.trim();
-        if (/^magnet:/i.test(trimmed) || /\.torrent(?:[?#]|$)/i.test(trimmed)) return trimmed;
-        if (/%(?:3a|2f)/i.test(trimmed)) {
-            try {
-                var decoded = decodeURIComponent(trimmed);
-                var decodedMagnet = decoded.match(/magnet:\?[^"'\x60<>\s)]+/i);
-                if (decodedMagnet) return decodedMagnet[0];
-                var decodedTorrent = decoded.match(/(?:https?:\/\/|\/)[^"'\x60<>\s)]+?\.torrent(?:[?#][^"'\x60<>\s)]*)?/i);
-                if (decodedTorrent) return decodedTorrent[0];
-            } catch (error) {}
+        var target = candidateUrl(raw);
+        return /\.torrent(?:[?#]|$)/i.test(target) ? target : "";
+    }
+
+    function navigableFromNode(node) {
+        var values = [node.getAttribute("href"),node.getAttribute("data-href"),node.getAttribute("data-url"),node.getAttribute("data-link"),node.getAttribute("data-download-url"),node.getAttribute("onclick")];
+        for (var i = 0; i < values.length; i++) {
+            var target = candidateUrl(values[i]);
+            if (target) return target;
         }
         return "";
+    }
+
+    function makeLink(item, css) {
+        var link = document.createElement("a");
+        link.href = item.href || "#";
+        link.target = "_self";
+        link.textContent = item.label;
+        link.style.cssText = css;
+        link.addEventListener("click", function(event) {
+            if (item.href) return;
+            event.preventDefault();
+            if (item.source && typeof item.source.click === "function") {
+                var oldTarget = item.source.getAttribute("target");
+                item.source.setAttribute("target", "_self");
+                item.source.click();
+                if (oldTarget) item.source.setAttribute("target", oldTarget); else item.source.removeAttribute("target");
+            }
+        });
+        return link;
     }
 
     function renderFocusedMedia() {
@@ -2316,17 +2346,17 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
             { label: "Hindi", aliases: ["hindi", "latest hindi movies", "bollywood"] },
             { label: "English", aliases: ["english", "latest english movies", "hollywood"] }
         ];
-        var anchors = Array.from(document.querySelectorAll("a[href]"));
+        var anchors = Array.from(document.querySelectorAll("a[href],a[data-href],a[data-url],a[data-link]"));
         var languages = [];
         groups.forEach(function(group) {
             var match = anchors.find(function(anchor) {
                 var label = (anchor.innerText || anchor.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
-                return group.aliases.indexOf(label) >= 0 && anchor.href;
+                return group.aliases.indexOf(label) >= 0;
             });
-            if (match) languages.push({ label: group.label, href: match.href });
+            if (match) languages.push({ label: group.label, href: navigableFromNode(match), source: match });
         });
 
-        var posterItems = [];
+        var posters = [];
         var seenImages = Object.create(null);
         Array.from(document.querySelectorAll("img")).forEach(function(image) {
             var src = image.currentSrc || image.src || image.getAttribute("data-src") || image.getAttribute("data-original") || image.getAttribute("data-lazy-src") || "";
@@ -2337,42 +2367,50 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
             var height = image.naturalHeight || image.height || parseInt(image.getAttribute("height") || "0", 10);
             var portrait = width > 0 && height > 0 && height / width > 1.05;
             var posterSignal = /poster|cover|movie|film|backdrop|release|thumbnail|thumb|card/.test(details);
-            var linkedMovie = !!image.closest("a[href]") && /movie|film|watch|detail|topic|release/.test((image.closest("a[href]").href || "").toLowerCase());
+            var sourceAnchor = image.closest("a[href],a[data-href],a[data-url],a[data-link]");
+            var target = sourceAnchor ? navigableFromNode(sourceAnchor) : "";
+            var linkedMovie = !!target && /movie|film|watch|detail|topic|release|view/i.test(target);
             if ((width > 0 && width < 80) || (height > 0 && height < 80)) return;
             if (!posterSignal && !linkedMovie && !portrait) return;
             seenImages[src] = true;
-            var label = (image.alt || image.title || "Movie poster").trim();
-            posterItems.push({src:src,label:label});
+            posters.push({src:src,label:(image.alt || image.title || "Movie poster").trim(),href:target,source:sourceAnchor});
         });
-        posterItems = posterItems.slice(0, 30);
+        posters = posters.slice(0, 30);
 
-        var torrentItems = [];
-        var seenLinks = Object.create(null);
-        var sourceNodes = Array.from(document.querySelectorAll("a,button,[role=button],[data-href],[data-url],[data-link],[data-magnet],[data-torrent],[onclick]"));
-        sourceNodes.forEach(function(node) {
-            var values = [node.getAttribute("href"),node.getAttribute("data-href"),node.getAttribute("data-url"),node.getAttribute("data-link"),node.getAttribute("data-magnet"),node.getAttribute("data-torrent"),node.getAttribute("onclick")];
-            var href = "";
-            for (var i = 0; i < values.length && !href; i++) href = extractDirectTorrent(values[i]);
-            if (!href || seenLinks[href]) return;
-            seenLinks[href] = true;
+        var torrentLinks = [];
+        var videoLinks = [];
+        var seen = Object.create(null);
+        var candidates = Array.from(document.querySelectorAll("a,button,[role=button],[data-href],[data-url],[data-link],[data-magnet],[data-torrent],[onclick]"));
+        candidates.forEach(function(node) {
+            var values = [node.getAttribute("href"),node.getAttribute("data-href"),node.getAttribute("data-url"),node.getAttribute("data-link"),node.getAttribute("data-magnet"),node.getAttribute("data-torrent"),node.getAttribute("data-download-url"),node.getAttribute("onclick")];
+            var torrent = "";
+            var target = "";
+            for (var i = 0; i < values.length && !torrent; i++) torrent = directTorrentUrl(values[i]);
+            for (var j = 0; j < values.length && !target; j++) target = candidateUrl(values[j]);
             var label = (node.innerText || node.textContent || node.getAttribute("aria-label") || node.title || "").replace(/\s+/g, " ").trim();
-            if (!label) label = /^magnet:/i.test(href) ? "Magnet link" : ".torrent file";
-            torrentItems.push({href:href,label:label});
+            if (torrent && !seen[torrent]) {
+                seen[torrent] = true;
+                torrentLinks.push({href:torrent,label:label || (/^magnet:/i.test(torrent) ? "Magnet link" : ".torrent file"),source:node});
+            } else if (!torrent && target && /\b(watch|play|stream|video|download|2160p|1080p|720p|480p|4k|web[\s.-]?dl|hdrip|bluray)\b/i.test(label + " " + target) && !seen[target]) {
+                seen[target] = true;
+                videoLinks.push({href:target,label:label || "Open video link",source:node});
+            }
         });
-        torrentItems = torrentItems.slice(0, 40);
+        torrentLinks = torrentLinks.slice(0, 40);
+        videoLinks = videoLinks.slice(0, 40);
 
         var panel = document.getElementById("ktele-language-category-menu");
         if (!panel) {
             panel = document.createElement("section");
             panel.id = "ktele-language-category-menu";
-            panel.setAttribute("aria-label", "Languages, movie posters and torrent links");
+            panel.setAttribute("aria-label", "Language categories, posters and media links");
         }
-        panel.style.cssText = "display:flex;flex-direction:column;gap:12px;box-sizing:border-box;min-height:100vh;padding:14px;background:#101319;color:#f2f4f8;font:14px sans-serif";
-        var signature = languages.map(function(x){return x.label+"="+x.href;}).join("|") + "#" + posterItems.map(function(x){return x.src;}).join("|") + "#" + torrentItems.map(function(x){return x.href;}).join("|");
+        panel.style.cssText = "display:flex;flex-direction:column;gap:12px;box-sizing:border-box;min-height:100vh;padding:14px;background:#101319;color:#f2f4f8;font:14px sans-serif;position:relative;z-index:2147483647;pointer-events:auto";
+        var signature = languages.map(function(x){return x.label+"="+x.href;}).join("|") + "#" + posters.map(function(x){return x.src+"="+x.href;}).join("|") + "#" + torrentLinks.map(function(x){return x.href;}).join("|") + "#" + videoLinks.map(function(x){return x.href;}).join("|");
         if (panel.getAttribute("data-signature") !== signature) {
             panel.setAttribute("data-signature", signature);
             panel.replaceChildren();
-            function heading(text) {
+            function sectionTitle(text) {
                 var h = document.createElement("strong");
                 h.textContent = text;
                 h.style.cssText = "font-size:17px;padding:10px 0 2px;border-top:1px solid #343a45";
@@ -2384,40 +2422,39 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
             panel.appendChild(languageHeading);
             var languageRow = document.createElement("div");
             languageRow.style.cssText = "display:flex;flex-wrap:wrap;gap:8px";
-            languages.forEach(function(item) {
-                var link = document.createElement("a");
-                link.href = item.href;
-                link.textContent = item.label;
-                link.style.cssText = "display:inline-flex;align-items:center;min-height:40px;padding:0 14px;border-radius:9px;background:#282d37;color:#f3f6fc!important;text-decoration:none!important;font-weight:700";
-                languageRow.appendChild(link);
-            });
+            languages.forEach(function(item) { languageRow.appendChild(makeLink(item,"display:inline-flex;align-items:center;min-height:42px;padding:0 14px;border-radius:9px;background:#282d37;color:#f3f6fc!important;text-decoration:none!important;font-weight:700;cursor:pointer;pointer-events:auto")); });
             if (!languages.length) languageRow.textContent = "No language categories found on this page.";
             panel.appendChild(languageRow);
-            panel.appendChild(heading("Poster photos"));
+
+            panel.appendChild(sectionTitle("Magnet / .torrent links"));
+            var torrentList = document.createElement("div");
+            torrentList.style.cssText = "display:flex;flex-direction:column;gap:8px";
+            torrentLinks.forEach(function(item) { torrentList.appendChild(makeLink(item,"display:block;padding:11px;border-radius:8px;background:#202630;color:#23d5f3!important;overflow-wrap:anywhere;text-decoration:underline!important;font-weight:600;cursor:pointer;pointer-events:auto")); });
+            if (!torrentLinks.length) torrentList.textContent = "No direct magnet or .torrent link on this page.";
+            panel.appendChild(torrentList);
+
+            panel.appendChild(sectionTitle("Video / download links"));
+            var videoList = document.createElement("div");
+            videoList.style.cssText = "display:flex;flex-direction:column;gap:8px";
+            videoLinks.forEach(function(item) { videoList.appendChild(makeLink(item,"display:block;padding:11px;border-radius:8px;background:#202630;color:#f3c765!important;overflow-wrap:anywhere;text-decoration:underline!important;font-weight:600;cursor:pointer;pointer-events:auto")); });
+            if (!videoLinks.length) videoList.textContent = "No video or download link found on this page.";
+            panel.appendChild(videoList);
+
+            panel.appendChild(sectionTitle("Poster photos"));
             var posterGrid = document.createElement("div");
             posterGrid.style.cssText = "display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:10px";
-            posterItems.forEach(function(item) {
+            posters.forEach(function(item) {
+                var card = item.href || item.source ? makeLink({href:item.href,label:item.label,source:item.source},"display:block;padding:0;border-radius:8px;overflow:hidden;background:#202630;cursor:pointer;pointer-events:auto") : document.createElement("div");
                 var img = document.createElement("img");
                 img.src = item.src;
                 img.alt = item.label;
                 img.loading = "lazy";
-                img.style.cssText = "width:100%;height:170px;object-fit:cover;border-radius:8px;background:#202630";
-                posterGrid.appendChild(img);
+                img.style.cssText = "display:block;width:100%;height:170px;object-fit:cover;background:#202630";
+                card.appendChild(img);
+                posterGrid.appendChild(card);
             });
-            if (!posterItems.length) posterGrid.textContent = "No poster images found on this page.";
+            if (!posters.length) posterGrid.textContent = "No poster photos found on this page.";
             panel.appendChild(posterGrid);
-            panel.appendChild(heading("Magnet / .torrent files"));
-            var torrentList = document.createElement("div");
-            torrentList.style.cssText = "display:flex;flex-direction:column;gap:8px";
-            torrentItems.forEach(function(item) {
-                var link = document.createElement("a");
-                link.href = item.href;
-                link.textContent = item.label;
-                link.style.cssText = "display:block;padding:11px;border-radius:8px;background:#202630;color:#23d5f3!important;overflow-wrap:anywhere;text-decoration:underline!important;font-weight:600";
-                torrentList.appendChild(link);
-            });
-            if (!torrentItems.length) torrentList.textContent = "No direct magnet or .torrent link found on this page.";
-            panel.appendChild(torrentList);
         }
         var style = document.getElementById("ktele-focused-view-style");
         if (!style) {
@@ -2425,7 +2462,7 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
             style.id = "ktele-focused-view-style";
             (document.head || document.documentElement).appendChild(style);
         }
-        style.textContent = "body.ktele-focus-view{margin:0!important;background:#101319!important}body.ktele-focus-view>:not(#ktele-language-category-menu){display:none!important}#ktele-language-category-menu{display:flex!important}";
+        style.textContent = "body.ktele-focus-view{margin:0!important;background:#101319!important;pointer-events:auto!important}body.ktele-focus-view>:not(#ktele-language-category-menu){display:none!important;pointer-events:none!important}#ktele-language-category-menu{display:flex!important;pointer-events:auto!important}#ktele-language-category-menu a,#ktele-language-category-menu button{pointer-events:auto!important;position:relative;z-index:2147483647}";
         if (panel.parentElement !== document.body) document.body.insertBefore(panel, document.body.firstChild);
         document.body.classList.add("ktele-focus-view");
     }
