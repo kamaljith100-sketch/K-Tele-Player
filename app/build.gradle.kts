@@ -21,8 +21,9 @@ android {
         applicationId = "com.ktele.player"
         minSdk = 26
         targetSdk = 35
-        versionCode = 51
-        versionName = "1.1.40"
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        versionCode = 52
+        versionName = "1.1.41"
 
         buildConfigField("int", "TG_API_ID", tgApiId.toString())
         buildConfigField("String", "TG_API_HASH", "\"$tgApiHash\"")
@@ -64,4 +65,6 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.7.0")
 
     implementation("com.github.TorrentStream:TorrentStream-Android:3.0.0")
+    implementation("org.nanohttpd:nanohttpd:2.3.1")
+    implementation("org.videolan.android:libvlc-all:3.6.0")
 }
