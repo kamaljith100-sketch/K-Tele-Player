@@ -7173,9 +7173,25 @@ class MainActivity : ComponentActivity() {
                             /[?&](showtopic|topic|tid)=/i.test(href) ||
                             !!anchor.closest(".ipsDataItem_title,.ipsStreamItem_title")
                         );
-                        return tamilTopicTitle || href.indexOf("magnet:") === 0 ||
+                        var movieRulzListLink = isMovieRulzSite() &&
+                            anchor.href.toLowerCase().indexOf(window.location.origin.toLowerCase()) === 0 &&
+                            !!anchor.closest("li,.movie-card,.movie-item,.film-card,.film-item,.entry-title,.post-title,.movie-list,.movies-list") &&
+                            !anchor.closest("header,nav,footer,.breadcrumb,.pagination,.menu");
+                        return tamilTopicTitle || movieRulzListLink || href.indexOf("magnet:") === 0 ||
                             /\.(torrent|mkv|mp4|avi|mov|webm|m3u8|mpd)(?:[?#]|$)|\/download(?:\/|[?#]|$)|[?&](do|action)=download|\/(forums\/)?topic(?:\/|-|\?|$)|[?&](showtopic|topic|tid)=|\/(watch|play|stream)\//i.test(href) ||
                             /\b(19|20)\d{2}\b|\b(2160p|1080p|720p|480p|4k|web[\s.-]?dl|bluray|blu[\s.-]?ray|hdrip|hevc|x26[45]|aac|ddp)\b/i.test(label);
+                    }
+                    function isPlayableMediaUrl(rawUrl) {
+                        return /\.(m3u8|mpd|mp4|mkv|webm|mov|avi)(?:[?#]|$)|\/(watch|play|stream)(?:\/|[?#]|$)/i.test(rawUrl || "");
+                    }
+                    function markPlayableMedia() {
+                        Array.from(body.querySelectorAll("video,source")).forEach(function(media) {
+                            var source = (media.currentSrc || media.src || media.getAttribute("src") || "").toLowerCase();
+                            var hasPlayableChild = media.tagName === "VIDEO" && Array.from(media.querySelectorAll("source")).some(function(child) {
+                                return isPlayableMediaUrl(child.src || child.getAttribute("src") || "");
+                            });
+                            if (isPlayableMediaUrl(source) || hasPlayableChild) media.setAttribute("data-ktele-video-embed", "1");
+                        });
                     }
                     function isPostImage(image) {
                         var source = (image.currentSrc || image.src || image.getAttribute("data-src") || "").toLowerCase();
@@ -7193,7 +7209,11 @@ class MainActivity : ComponentActivity() {
                     function filterContent() {
                         if ((isTamilMvHomePage() || isMovieRulzHomePage()) && filterHomeCategories()) return;
                         var hasMedia = Array.from(body.querySelectorAll("a")).some(isVideoLink) ||
-                            Array.from(body.querySelectorAll("img")).some(isPostImage);
+                            Array.from(body.querySelectorAll("img")).some(isPostImage) ||
+                            Array.from(body.querySelectorAll("video,source")).some(function(media) {
+                                var source = (media.currentSrc || media.src || media.getAttribute("src") || "").toLowerCase();
+                                return isPlayableMediaUrl(source);
+                            });
                         if (!hasMedia) {
                             var topicListingTarget = findTopicListingTarget();
                             if (topicListingTarget) {
@@ -7213,7 +7233,7 @@ class MainActivity : ComponentActivity() {
                             style.id = "ktele-links-photos-style";
                             (document.head || document.documentElement).appendChild(style);
                         }
-                        style.textContent = "body{margin:0!important;padding:12px!important;background:#08080b!important;color:#e9edf4!important}[data-ktele-content-row=1]{display:block!important;padding:12px!important;margin:8px 0!important;border:1px solid #30343c!important;border-radius:10px!important;background:#11151b!important;color:#e9edf4!important}a[data-ktele-video-link=1]{display:block!important;color:#16cbe7!important;font-size:16px!important;font-weight:600!important;line-height:1.5!important;padding:8px 0!important}img[data-ktele-post-image=1]{display:block!important;max-width:100%!important;height:auto!important;object-fit:contain!important;margin:8px auto!important}";
+                        style.textContent = "body{margin:0!important;padding:12px!important;background:#08080b!important;color:#e9edf4!important}[data-ktele-content-row=1]{display:block!important;padding:12px!important;margin:8px 0!important;border:1px solid #30343c!important;border-radius:10px!important;background:#11151b!important;color:#e9edf4!important}a[data-ktele-video-link=1]{display:block!important;color:#16cbe7!important;font-size:16px!important;font-weight:600!important;line-height:1.5!important;padding:8px 0!important}img[data-ktele-post-image=1]{display:block!important;max-width:100%!important;height:auto!important;object-fit:contain!important;margin:8px auto!important}video[data-ktele-video-embed=1]{display:block!important;width:100%!important;max-width:100%!important;height:auto!important;max-height:80vh!important}";
                         Array.from(body.querySelectorAll("img")).forEach(function(image) {
                             if (isPostImage(image)) image.setAttribute("data-ktele-post-image", "1");
                             else image.style.setProperty("display", "none", "important");
@@ -7222,21 +7242,22 @@ class MainActivity : ComponentActivity() {
                             if (isVideoLink(anchor)) anchor.setAttribute("data-ktele-video-link", "1");
                             else if (!anchor.querySelector("img[data-ktele-post-image='1']")) anchor.style.setProperty("display", "none", "important");
                         });
-                        Array.from(body.querySelectorAll("a[data-ktele-video-link='1']")).forEach(function(anchor) {
-                            var row = anchor.closest(".ipsDataItem_main,.ipsDataItem,.ipsStreamItem,.cPost_contentWrap,.ipsType_richText,article,.movie-card,.movie-item,.film-card,.film-item,.entry");
+                        markPlayableMedia();
+                        Array.from(body.querySelectorAll("a[data-ktele-video-link='1'],video[data-ktele-video-embed='1']")).forEach(function(media) {
+                            var row = media.closest(".ipsDataItem_main,.ipsDataItem,.ipsStreamItem,.cPost_contentWrap,.ipsType_richText,article,li,.movie-card,.movie-item,.film-card,.film-item,.entry,.post");
                             if (row) row.setAttribute("data-ktele-content-row", "1");
                         });
                         var walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
                         var nodes = [];
                         while (walker.nextNode()) nodes.push(walker.currentNode);
                         nodes.forEach(function(node) {
-                            var keeper = node.parentElement && node.parentElement.closest("a[data-ktele-video-link='1'],[data-ktele-content-row='1'],.ipsPageHeader,.ipsType_pageTitle");
+                            var keeper = node.parentElement && node.parentElement.closest("a[data-ktele-video-link='1'],[data-ktele-content-row='1'],.ipsPageHeader,.ipsType_pageTitle,video[data-ktele-video-embed='1']");
                             if (!keeper) node.remove();
                         });
                         Array.from(body.querySelectorAll("*")).reverse().forEach(function(element) {
                             if (/^(SCRIPT|STYLE|NOSCRIPT|LINK|META)$/.test(element.tagName)) return;
-                            if (element.matches("a[data-ktele-video-link='1'],img[data-ktele-post-image='1'],[data-ktele-content-row='1'],.ipsPageHeader,.ipsType_pageTitle") ||
-                                element.querySelector("a[data-ktele-video-link='1'],img[data-ktele-post-image='1'],[data-ktele-content-row='1']")) return;
+                            if (element.matches("a[data-ktele-video-link='1'],img[data-ktele-post-image='1'],video[data-ktele-video-embed='1'],source[data-ktele-video-embed='1'],[data-ktele-content-row='1'],.ipsPageHeader,.ipsType_pageTitle") ||
+                                element.querySelector("a[data-ktele-video-link='1'],img[data-ktele-post-image='1'],video[data-ktele-video-embed='1'],source[data-ktele-video-embed='1'],[data-ktele-content-row='1']")) return;
                             element.style.setProperty("display", "none", "important");
                         });
                     }
