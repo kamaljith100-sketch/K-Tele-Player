@@ -2545,19 +2545,38 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
         torrentLinks = torrentLinks.slice(0, 60);
         videoLinks = videoLinks.slice(0, 60);
 
-        var paginationLinks = { previous: null, next: null };
-        if (isWebHdCategory) {
+        var paginationLinks = { previous: null, next: null, pages: [], current: 1 };
+        var isCategoryPage = isWebHdCategory || (isMovieRulzPage && !isMovieRulzHome);
+        function getPageNumber(url) {
+            var raw = String(url || "");
+            var match = raw.match(/[?&](?:page|p)=(\d+)/i) || raw.match(/\/page\/(\d+)(?:\/|$)/i);
+            if (match) return parseInt(match[1], 10);
+            try { var parsed = new URL(raw, window.location.href); return parseInt(parsed.searchParams.get("page") || parsed.searchParams.get("p") || "1", 10) || 1; } catch (error) { return 1; }
+        }
+        if (isCategoryPage) {
+            paginationLinks.current = getPageNumber(window.location.href);
+            var activePage = document.querySelector(".ipsPagination_pageActive,.ipsPagination_page.is-active,.pagination .active,.page-item.active,[aria-current='page']");
+            var activeNumber = activePage && parseInt((activePage.innerText || activePage.textContent || "").trim(), 10);
+            if (activeNumber > 0) paginationLinks.current = activeNumber;
+            var pageNumbers = Object.create(null);
             anchors.forEach(function(anchor) {
-                var label = (anchor.innerText || anchor.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
+                var label = (anchor.innerText || anchor.textContent || "").replace(/\s+/g, " ").trim();
                 var rel = (anchor.getAttribute("rel") || "").toLowerCase();
                 var hint = (label + " " + rel + " " + (anchor.getAttribute("aria-label") || "") + " " + String(anchor.className || "")).toLowerCase();
                 var target = navigableFromNode(anchor);
                 if (!target) return;
                 var isPrevious = /previous|prev|newer/i.test(hint) || /[‹«←]/i.test(hint);
                 var isNext = /next|older/i.test(hint) || /[›»→]/i.test(hint);
-                if (isPrevious && !paginationLinks.previous) paginationLinks.previous = {href:target,label:"Previous page",source:anchor};
-                else if (isNext && !paginationLinks.next) paginationLinks.next = {href:target,label:"Next page",source:anchor};
+                if (isPrevious && !paginationLinks.previous) paginationLinks.previous = {href:target,label:"‹ Previous",source:anchor};
+                else if (isNext && !paginationLinks.next) paginationLinks.next = {href:target,label:"Next ›",source:anchor};
+                var pageNumber = /^\d+$/.test(label) ? parseInt(label, 10) : 0;
+                var pageContext = anchor.closest(".ipsPagination,.pagination,.pages,[class*='pagination'],[class*='Pagination'],[aria-label*='pagination' i]");
+                if (pageNumber > 0 && (pageContext || /page[-_ ]?(?:number|item)|pagination/i.test(hint))) {
+                    pageNumbers[pageNumber] = {href:target,label:String(pageNumber),number:pageNumber,source:anchor};
+                    if (/active|current|selected/i.test(String(anchor.className || "")) || anchor.getAttribute("aria-current") === "page") paginationLinks.current = pageNumber;
+                }
             });
+            paginationLinks.pages = Object.keys(pageNumbers).map(function(number) { return pageNumbers[number]; }).sort(function(a,b) { return a.number - b.number; });
         }
 
         function absoluteTopicUrl(raw, base) {
@@ -2646,7 +2665,7 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
             var detail = topicCache[item.href];
             return item.href + ":" + (detail ? "loaded:" + (detail.poster || "") + ":" + (detail.title || "") + ":" + JSON.stringify(detail.magnets || []) + ":" + JSON.stringify(detail.videos || []) : "pending");
         }).join("|");
-        var signature = (isMovieRulzPage ? "movierulz" : "") + "#" + (isTamilMvForumsHome ? "forums-home" : "") + "#" + (isLanguageLandingPage ? "language-page" : "") + "#" + topicSignature + "#" + languages.map(function(x){return x.label+"="+x.href;}).join("|") + "#" + torrentLinks.map(function(x){return x.href;}).join("|") + "#" + videoLinks.map(function(x){return x.href;}).join("|") + "#" + (qualityCategory ? navigableFromNode(qualityCategory) : "");
+        var signature = (isMovieRulzPage ? "movierulz" : "") + "#" + (isTamilMvForumsHome ? "forums-home" : "") + "#" + (isLanguageLandingPage ? "language-page" : "") + "#" + topicSignature + "#" + languages.map(function(x){return x.label+"="+x.href;}).join("|") + "#" + torrentLinks.map(function(x){return x.href;}).join("|") + "#" + videoLinks.map(function(x){return x.href;}).join("|") + "#" + (qualityCategory ? navigableFromNode(qualityCategory) : "") + "#" + JSON.stringify(paginationLinks);
         if (panel.getAttribute("data-signature") !== signature) {
             panel.setAttribute("data-signature", signature);
             panel.replaceChildren();
@@ -2838,6 +2857,25 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
                     videoLinks.forEach(function(item) { appendRemainingLink(item,"video"); });
                     if (remainingLinksCard) panel.appendChild(remainingLinksCard);
                 }
+            }
+            if (isCategoryPage && (paginationLinks.previous || paginationLinks.next || paginationLinks.pages.length)) {
+                var navigation = document.createElement("nav");
+                navigation.setAttribute("aria-label", "Category pages");
+                navigation.style.cssText = "position:sticky;bottom:0;z-index:2147483647;display:flex;align-items:center;gap:6px;max-width:100%;overflow-x:auto;padding:10px 8px;background:#101319;border-top:1px solid #3a414d";
+                function addPageLabel(label, active) {
+                    var node = document.createElement("span");
+                    node.textContent = label;
+                    node.style.cssText = "flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;min-width:40px;min-height:40px;padding:0 10px;border-radius:8px;background:" + (active ? "#13cfeF" : "#282d37") + ";color:" + (active ? "#001117" : "#f3f6fc") + ";font-weight:700";
+                    navigation.appendChild(node);
+                }
+                if (paginationLinks.previous) navigation.appendChild(makeLink(paginationLinks.previous,"flex:0 0 auto;display:inline-flex;align-items:center;min-height:40px;padding:0 10px;border-radius:8px;background:#282d37;color:#f3f6fc!important;text-decoration:none!important;font-weight:700"));
+                addPageLabel("Page " + paginationLinks.current, true);
+                paginationLinks.pages.forEach(function(page) {
+                    if (page.number === paginationLinks.current) return;
+                    navigation.appendChild(makeLink(page,"flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;min-width:40px;min-height:40px;padding:0 10px;border-radius:8px;background:#282d37;color:#f3f6fc!important;text-decoration:none!important;font-weight:700"));
+                });
+                if (paginationLinks.next) navigation.appendChild(makeLink(paginationLinks.next,"flex:0 0 auto;display:inline-flex;align-items:center;min-height:40px;padding:0 10px;border-radius:8px;background:#13cfeF;color:#001117!important;text-decoration:none!important;font-weight:700"));
+                panel.appendChild(navigation);
             }
         }
         var style = document.getElementById("ktele-focused-view-style");
@@ -4453,22 +4491,22 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun PlayerScreen(item: VideoItem) {
-        if (item.torrent == null) {
-            ExoPlayerScreen(item)
-            return
-        }
-
         val context = LocalContext.current
-        LaunchedEffect(item.localPath, item.torrent) {
+        LaunchedEffect(item.localPath, item.torrent, item.fileId) {
             val host = context as? Activity
-            val torrent = item.torrent
-            if (host == null || torrent == null) {
-                torrentError = "Could not open the LibVLC torrent player."
+            if (host == null) {
+                torrentError = "Could not open the LibVLC player."
                 return@LaunchedEffect
             }
-            val file = File(item.localPath ?: torrent.videoFile.absolutePath)
-            TorrentVlcSession.open(torrent, file, item.size, item.title) { stopTorrent() }
+            torrentError = ""
             try {
+                val torrent = item.torrent
+                if (torrent != null) {
+                    val file = File(item.localPath ?: torrent.videoFile.absolutePath)
+                    TorrentVlcSession.open(torrent, file, item.size, item.title) { stopTorrent() }
+                } else {
+                    TorrentVlcSession.openTelegram(item.fileId, item.size, item.title, item.localPath?.let { File(it) }) { request -> sendBlocking(request) }
+                }
                 host.startActivity(Intent(host, TorrentVlcPlayerActivity::class.java))
                 playing = null
             } catch (e: Throwable) {
@@ -4484,7 +4522,7 @@ class MainActivity : ComponentActivity() {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     CircularProgressIndicator()
                     Spacer(modifier = Modifier.height(12.dp))
-                    Text("Opening LibVLC torrent player…", color = Color.White)
+                    Text("Opening LibVLC player…", color = Color.White)
                 }
             }
         }
