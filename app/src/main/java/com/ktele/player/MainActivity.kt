@@ -2366,19 +2366,33 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
         var categoryPageText = window.location.href + " " + (document.title || "");
         var pagePath = (window.location.pathname || "/").replace(/\/+$/, "") || "/";
         var isTamilMvForumsHome = /(^|\.)1tamilmv\.fr$/i.test(window.location.hostname || "") && /\/index\.php$/i.test(pagePath) && /\/forums\/?$/i.test(window.location.search || "");
+        var isMovieRulzPage = /movierulz/i.test(window.location.hostname || "");
         var isHomePage = isTamilMvForumsHome || pagePath === "/" || (/\/index\.(?:php|html?)$/i.test(pagePath) && !window.location.search);
         var isQualityContent = /web[\s./-]*hd|itunes[\s./-]*hd|blu[\s./-]*ray|bluray/i.test(categoryPageText);
         var isWebHdCategory = /web[\s./-]*hd/i.test(categoryPageText) && /itunes[\s./-]*hd/i.test(categoryPageText) && /blu[\s./-]*ray|bluray/i.test(categoryPageText);
         var languagePageText = (window.location.href + " " + (document.title || "") + " " + ((document.querySelector(".ipsBreadcrumb,[aria-label*=breadcrumb],.breadcrumb") || {}).innerText || "")).replace(/[-_]/g, " ");
         var isLanguageLandingPage = !isTamilMvForumsHome && !isQualityContent && /\b(?:telugu|tamil|malayalam|hindi|kannada|english|bengali|punjabi|marathi|gujarati|bhojpuri|urdu|odia|assamese|korean|japanese|chinese)\s+language\b/i.test(languagePageText);
         var languages = [];
-        groups.forEach(function(group) {
-            var match = anchors.find(function(anchor) {
+        if (isMovieRulzPage) {
+            var seenLanguageLabels = Object.create(null);
+            anchors.forEach(function(anchor) {
                 var label = (anchor.innerText || anchor.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
-                return group.aliases.indexOf(label) >= 0;
+                var group = groups.find(function(candidate) { return candidate.aliases.indexOf(label) >= 0; });
+                if (!group || seenLanguageLabels[group.label]) return;
+                var href = navigableFromNode(anchor);
+                if (!href) return;
+                seenLanguageLabels[group.label] = true;
+                languages.push({label:group.label,href:href,source:anchor});
             });
-            if (match) languages.push({ label: group.label, href: navigableFromNode(match), source: match });
-        });
+        } else {
+            groups.forEach(function(group) {
+                var match = anchors.find(function(anchor) {
+                    var label = (anchor.innerText || anchor.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
+                    return group.aliases.indexOf(label) >= 0;
+                });
+                if (match) languages.push({ label: group.label, href: navigableFromNode(match), source: match });
+            });
+        }
         if (isTamilMvForumsHome) {
             var forumRoot = "https://www.1tamilmv.fr/index.php?/forums/forum/";
             languages = [
@@ -2405,6 +2419,10 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
         }
         if (!pageTitle) pageTitle = usableTitle(document.title || "");
         function titleForImage(image, sourceAnchor) {
+            var imageTitle = usableTitle(image.alt) || usableTitle(image.title);
+            if (imageTitle) return imageTitle;
+            var anchorTitle = usableTitle(sourceAnchor && (sourceAnchor.innerText || sourceAnchor.textContent));
+            if (anchorTitle) return anchorTitle;
             var node = image.parentElement;
             for (var depth = 0; node && depth < 6; depth++, node = node.parentElement) {
                 var heading = node.querySelector("h1,h2,h3,h4,[class*='title'],[class*='Title']");
@@ -2416,8 +2434,7 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
                     if (lineTitle) return lineTitle;
                 }
             }
-            var anchorTitle = usableTitle(sourceAnchor && (sourceAnchor.innerText || sourceAnchor.textContent));
-            return anchorTitle || usableTitle(image.alt) || usableTitle(image.title) || pageTitle || "Video";
+            return pageTitle || "Video";
         }
 
         var posters = [];
@@ -2433,7 +2450,7 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
             var posterSignal = /poster|cover|movie|film|backdrop|release|thumbnail|thumb|card/.test(details);
             var sourceAnchor = image.closest("a[href],a[data-href],a[data-url],a[data-link]");
             var target = sourceAnchor ? navigableFromNode(sourceAnchor) : "";
-            var linkedMovie = !!target && /movie|film|watch|detail|topic|release|view/i.test(target);
+            var linkedMovie = !!target && (/movie|film|watch|detail|topic|release|view/i.test(target) || /\.html?(?:[?#]|$)/i.test(target));
             if ((width > 0 && width < 80) || (height > 0 && height < 80)) return;
             if (!posterSignal && !linkedMovie && !portrait) return;
             seenImages[src] = true;
@@ -2587,7 +2604,7 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
             var detail = topicCache[item.href];
             return item.href + ":" + (detail ? "loaded:" + (detail.poster || "") + ":" + (detail.title || "") + ":" + (detail.magnets || []).join(",") + ":" + (detail.videos || []).join(",") : "pending");
         }).join("|");
-        var signature = (isTamilMvForumsHome ? "forums-home" : "") + "#" + (isLanguageLandingPage ? "language-page" : "") + "#" + topicSignature + "#" + languages.map(function(x){return x.label+"="+x.href;}).join("|") + "#" + torrentLinks.map(function(x){return x.href;}).join("|") + "#" + videoLinks.map(function(x){return x.href;}).join("|") + "#" + (qualityCategory ? navigableFromNode(qualityCategory) : "");
+        var signature = (isMovieRulzPage ? "movierulz" : "") + "#" + (isTamilMvForumsHome ? "forums-home" : "") + "#" + (isLanguageLandingPage ? "language-page" : "") + "#" + topicSignature + "#" + languages.map(function(x){return x.label+"="+x.href;}).join("|") + "#" + torrentLinks.map(function(x){return x.href;}).join("|") + "#" + videoLinks.map(function(x){return x.href;}).join("|") + "#" + (qualityCategory ? navigableFromNode(qualityCategory) : "");
         if (panel.getAttribute("data-signature") !== signature) {
             panel.setAttribute("data-signature", signature);
             panel.replaceChildren();
@@ -2601,6 +2618,27 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
                 });
             } else if (isLanguageLandingPage) {
                 if (qualityCategory) panel.appendChild(makeLink({href:navigableFromNode(qualityCategory),label:"WEB-HD / iTunes-HD / BluRay",source:qualityCategory},"display:block;padding:16px;border-radius:10px;background:#282d37;color:#f3f6fc!important;text-decoration:none!important;font-weight:700;cursor:pointer;pointer-events:auto"));
+            } else if (isMovieRulzPage) {
+                languages.forEach(function(item) {
+                    panel.appendChild(makeLink(item,"display:inline-flex;align-items:center;min-height:42px;padding:0 14px;border-radius:9px;background:#282d37;color:#f3f6fc!important;text-decoration:none!important;font-weight:700;cursor:pointer;pointer-events:auto"));
+                });
+                posters.forEach(function(item) {
+                    var card = item.href || item.source ? makeLink({href:item.href,label:item.label,source:item.source},"display:block;padding:0 0 8px;border-radius:8px;overflow:hidden;background:#202630;color:#f3f6fc!important;text-decoration:none!important;cursor:pointer;pointer-events:auto") : document.createElement("div");
+                    card.style.cssText += ";border-radius:8px;overflow:hidden;background:#202630";
+                    var img = document.createElement("img");
+                    img.src = item.src;
+                    img.alt = item.label;
+                    img.loading = "lazy";
+                    img.style.cssText = "display:block;width:100%;height:210px;object-fit:cover;background:#202630";
+                    card.appendChild(img);
+                    var caption = document.createElement("div");
+                    caption.textContent = item.label;
+                    caption.style.cssText = "padding:8px;color:#f3f6fc;font-weight:700;line-height:1.3";
+                    card.appendChild(caption);
+                    panel.appendChild(card);
+                });
+                torrentLinks.forEach(function(item) { addMediaLink(panel,item,"magnet"); });
+                videoLinks.forEach(function(item) { addMediaLink(panel,item,"video"); });
             } else {
                 if (isWebHdCategory && topicItems.length) {
                     var releaseGrid = document.createElement("div");
