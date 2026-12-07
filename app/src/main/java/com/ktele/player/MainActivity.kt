@@ -2367,6 +2367,7 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
         var pagePath = (window.location.pathname || "/").replace(/\/+$/, "") || "/";
         var isTamilMvForumsHome = /(^|\.)1tamilmv\.fr$/i.test(window.location.hostname || "") && /\/index\.php$/i.test(pagePath) && /\/forums\/?$/i.test(window.location.search || "");
         var isMovieRulzPage = /movierulz/i.test(window.location.hostname || "");
+        var isMovieRulzHome = isMovieRulzPage && (pagePath === "/" || (/\/index\.(?:php|html?)$/i.test(pagePath) && !window.location.search));
         var isHomePage = isTamilMvForumsHome || pagePath === "/" || (/\/index\.(?:php|html?)$/i.test(pagePath) && !window.location.search);
         var isQualityContent = /web[\s./-]*hd|itunes[\s./-]*hd|blu[\s./-]*ray|bluray/i.test(categoryPageText);
         var isWebHdCategory = /web[\s./-]*hd/i.test(categoryPageText) && /itunes[\s./-]*hd/i.test(categoryPageText) && /blu[\s./-]*ray|bluray/i.test(categoryPageText);
@@ -2457,6 +2458,10 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
             posters.push({src:src,label:titleForImage(image,sourceAnchor),href:target,source:sourceAnchor});
         });
         posters = posters.slice(0, 30);
+        var moviePosterItems = isMovieRulzHome ? posters.filter(function(item) {
+            if (!item.href) return false;
+            try { return new URL(item.href).origin === window.location.origin && /\.html?(?:[?#]|$)/i.test(item.href); } catch (error) { return false; }
+        }).slice(0, 12).map(function(item) { return {href:item.href,label:item.label,source:item.source}; }) : [];
 
         var topicCache = window.__kteleTopicLinksCache || (window.__kteleTopicLinksCache = Object.create(null));
         var topicPending = window.__kteleTopicLinksPending || (window.__kteleTopicLinksPending = Object.create(null));
@@ -2495,12 +2500,19 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
                 videoLinks.push({href:target,label:label || "Open video link",source:node});
             }
         });
-        if (isWebHdCategory) {
-            topicItems.forEach(function(item) {
+        var cachedDetailItems = isWebHdCategory ? topicItems : moviePosterItems;
+        if (isWebHdCategory || isMovieRulzHome) {
+            cachedDetailItems.forEach(function(item) {
                 var cached = topicCache[item.href];
                 if (!cached) return;
-                (cached.magnets || []).forEach(function(url) { if (!seen[url]) { seen[url] = true; torrentLinks.push({href:url,label:"MAGNET",source:item.source}); } });
-                (cached.videos || []).forEach(function(url) { if (!seen[url]) { seen[url] = true; videoLinks.push({href:url,label:"DIRECT VIDEO",source:item.source}); } });
+                (cached.magnets || []).forEach(function(link) {
+                    var href = typeof link === "string" ? link : link.href;
+                    if (href && !seen[href]) { seen[href] = true; torrentLinks.push({href:href,label:(typeof link === "string" ? "MAGNET" : link.label) || "MAGNET",source:item.source}); }
+                });
+                (cached.videos || []).forEach(function(link) {
+                    var href = typeof link === "string" ? link : link.href;
+                    if (href && !seen[href]) { seen[href] = true; videoLinks.push({href:href,label:(typeof link === "string" ? "DIRECT VIDEO" : link.label) || "DIRECT VIDEO",source:item.source}); }
+                });
             });
         }
         torrentLinks = torrentLinks.slice(0, 60);
@@ -2532,7 +2544,7 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
             try { return new URL(value, base).href; } catch (error) { return ""; }
         }
         function loadTopicDetails(items) {
-            if (!isWebHdCategory || !items.length || !window.fetch) return;
+            if ((!isWebHdCategory && !isMovieRulzHome) || !items.length || !window.fetch) return;
             var missing = items.filter(function(item) { return !topicCache[item.href] && !topicPending[item.href]; });
             if (!missing.length) return;
             var cursor = 0;
@@ -2575,10 +2587,10 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
                             var normalized = magnetMatch ? magnetMatch[0] : absoluteTopicUrl(raw, item.href);
                             if (!normalized) return;
                             if (/^magnet:/i.test(normalized) || /\.torrent(?:[?#]|$)/i.test(normalized)) {
-                                if (!seenDetail[normalized]) { seenDetail[normalized] = true; magnets.push(normalized); }
+                                if (!seenDetail[normalized]) { seenDetail[normalized] = true; magnets.push({href:normalized,label:label || (/^magnet:/i.test(normalized) ? "MAGNET" : "TORRENT")}); }
                             } else if ((/\b(watch|play|stream|video|download|2160p|1080p|720p|480p|4k)\b/i.test(label) || /\.(?:mp4|m4v|mkv|webm|m3u8|mpd)(?:[?#]|$)/i.test(normalized)) && !seenDetail[normalized]) {
                                 seenDetail[normalized] = true;
-                                videos.push(normalized);
+                                videos.push({href:normalized,label:label || "DIRECT VIDEO"});
                             }
                         });
                     });
@@ -2587,6 +2599,7 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
                     topicCache[item.href] = {title:item.label,poster:"",magnets:[],videos:[]};
                 }).then(function() {
                     delete topicPending[item.href];
+                    renderFocusedMedia();
                     return worker();
                 });
             }
@@ -2600,16 +2613,17 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
             panel.setAttribute("aria-label", "Language categories, posters and media links");
         }
         panel.style.cssText = "display:flex;flex-direction:column;gap:12px;box-sizing:border-box;min-height:100vh;padding:14px;background:#101319;color:#f2f4f8;font:14px sans-serif;position:relative;z-index:2147483647;pointer-events:auto";
-        var topicSignature = topicItems.map(function(item) {
+        var signatureItems = isWebHdCategory ? topicItems : moviePosterItems;
+        var topicSignature = signatureItems.map(function(item) {
             var detail = topicCache[item.href];
-            return item.href + ":" + (detail ? "loaded:" + (detail.poster || "") + ":" + (detail.title || "") + ":" + (detail.magnets || []).join(",") + ":" + (detail.videos || []).join(",") : "pending");
+            return item.href + ":" + (detail ? "loaded:" + (detail.poster || "") + ":" + (detail.title || "") + ":" + JSON.stringify(detail.magnets || []) + ":" + JSON.stringify(detail.videos || []) : "pending");
         }).join("|");
         var signature = (isMovieRulzPage ? "movierulz" : "") + "#" + (isTamilMvForumsHome ? "forums-home" : "") + "#" + (isLanguageLandingPage ? "language-page" : "") + "#" + topicSignature + "#" + languages.map(function(x){return x.label+"="+x.href;}).join("|") + "#" + torrentLinks.map(function(x){return x.href;}).join("|") + "#" + videoLinks.map(function(x){return x.href;}).join("|") + "#" + (qualityCategory ? navigableFromNode(qualityCategory) : "");
         if (panel.getAttribute("data-signature") !== signature) {
             panel.setAttribute("data-signature", signature);
             panel.replaceChildren();
             function addMediaLink(container, item, type) {
-                var label = type === "magnet" ? (/^magnet:/i.test(item.href) ? "MAGNET" : "TORRENT") : "DIRECT VIDEO";
+                var label = item.label || (type === "magnet" ? (/^magnet:/i.test(item.href) ? "MAGNET" : "TORRENT") : "DIRECT VIDEO");
                 container.appendChild(makeLink({href:item.href,label:label,source:item.source},"display:block;max-width:100%;box-sizing:border-box;padding:11px;border-radius:8px;background:#202630;color:" + (type === "magnet" ? "#23d5f3" : "#f3c765") + "!important;overflow-wrap:anywhere;text-decoration:underline!important;font-weight:700;cursor:pointer;pointer-events:auto"));
             }
             if (isTamilMvForumsHome) {
@@ -2622,23 +2636,39 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
                 languages.forEach(function(item) {
                     panel.appendChild(makeLink(item,"display:inline-flex;align-items:center;min-height:42px;padding:0 14px;border-radius:9px;background:#282d37;color:#f3f6fc!important;text-decoration:none!important;font-weight:700;cursor:pointer;pointer-events:auto"));
                 });
+                var movieCardLinks = Object.create(null);
                 posters.forEach(function(item) {
-                    var card = item.href || item.source ? makeLink({href:item.href,label:item.label,source:item.source},"display:block;padding:0 0 8px;border-radius:8px;overflow:hidden;background:#202630;color:#f3f6fc!important;text-decoration:none!important;cursor:pointer;pointer-events:auto") : document.createElement("div");
+                    var detail = item.href ? (topicCache[item.href] || {}) : {};
+                    var cardTitle = detail.title || item.label;
+                    var posterSrc = detail.poster || item.src;
+                    var card = item.href || item.source ? makeLink({href:item.href,label:cardTitle,source:item.source},"display:block;padding:0 0 8px;border-radius:8px;overflow:hidden;background:#202630;color:#f3f6fc!important;text-decoration:none!important;cursor:pointer;pointer-events:auto") : document.createElement("div");
                     card.style.cssText += ";border-radius:8px;overflow:hidden;background:#202630";
                     var img = document.createElement("img");
-                    img.src = item.src;
-                    img.alt = item.label;
+                    img.src = posterSrc;
+                    img.alt = cardTitle;
                     img.loading = "lazy";
                     img.style.cssText = "display:block;width:100%;height:210px;object-fit:cover;background:#202630";
                     card.appendChild(img);
                     var caption = document.createElement("div");
-                    caption.textContent = item.label;
+                    caption.textContent = cardTitle;
                     caption.style.cssText = "padding:8px;color:#f3f6fc;font-weight:700;line-height:1.3";
                     card.appendChild(caption);
+                    (detail.magnets || []).forEach(function(link) {
+                        var href = typeof link === "string" ? link : link.href;
+                        if (!href) return;
+                        movieCardLinks[href] = true;
+                        addMediaLink(card,{href:href,label:typeof link === "string" ? "" : link.label,source:item.source},"magnet");
+                    });
+                    (detail.videos || []).forEach(function(link) {
+                        var href = typeof link === "string" ? link : link.href;
+                        if (!href) return;
+                        movieCardLinks[href] = true;
+                        addMediaLink(card,{href:href,label:typeof link === "string" ? "" : link.label,source:item.source},"video");
+                    });
                     panel.appendChild(card);
                 });
-                torrentLinks.forEach(function(item) { addMediaLink(panel,item,"magnet"); });
-                videoLinks.forEach(function(item) { addMediaLink(panel,item,"video"); });
+                torrentLinks.forEach(function(item) { if (!movieCardLinks[item.href]) addMediaLink(panel,item,"magnet"); });
+                videoLinks.forEach(function(item) { if (!movieCardLinks[item.href]) addMediaLink(panel,item,"video"); });
             } else {
                 if (isWebHdCategory && topicItems.length) {
                     var releaseGrid = document.createElement("div");
@@ -2662,8 +2692,14 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
                         title.textContent = detail.title || item.label;
                         title.style.cssText = "padding:8px;color:#f3f6fc;font-weight:700;line-height:1.3";
                         card.appendChild(title);
-                        (detail.magnets || []).forEach(function(url) { cardLinkSet[url] = true; addMediaLink(card,{href:url,source:item.source},"magnet"); });
-                        (detail.videos || []).forEach(function(url) { cardLinkSet[url] = true; addMediaLink(card,{href:url,source:item.source},"video"); });
+                        (detail.magnets || []).forEach(function(link) {
+                            var href = typeof link === "string" ? link : link.href;
+                            if (href) { cardLinkSet[href] = true; addMediaLink(card,{href:href,label:typeof link === "string" ? "" : link.label,source:item.source},"magnet"); }
+                        });
+                        (detail.videos || []).forEach(function(link) {
+                            var href = typeof link === "string" ? link : link.href;
+                            if (href) { cardLinkSet[href] = true; addMediaLink(card,{href:href,label:typeof link === "string" ? "" : link.label,source:item.source},"video"); }
+                        });
                         releaseGrid.appendChild(card);
                     });
                     panel.appendChild(releaseGrid);
@@ -2699,7 +2735,7 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
         style.textContent = "body.ktele-focus-view{margin:0!important;background:#101319!important;pointer-events:auto!important}body.ktele-focus-view>:not(#ktele-language-category-menu){display:none!important;pointer-events:none!important}#ktele-language-category-menu{display:flex!important;pointer-events:auto!important}#ktele-language-category-menu a,#ktele-language-category-menu button{pointer-events:auto!important;position:relative;z-index:2147483647}";
         if (panel.parentElement !== document.body) document.body.insertBefore(panel, document.body.firstChild);
         document.body.classList.add("ktele-focus-view");
-        loadTopicDetails(topicItems);
+        loadTopicDetails(isWebHdCategory ? topicItems : moviePosterItems);
     }
     renderFocusedMedia();
     setTimeout(renderFocusedMedia, 700);
