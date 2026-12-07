@@ -7173,11 +7173,10 @@ class MainActivity : ComponentActivity() {
                             /[?&](showtopic|topic|tid)=/i.test(href) ||
                             !!anchor.closest(".ipsDataItem_title,.ipsStreamItem_title")
                         );
-                        var movieRulzListLink = isMovieRulzSite() &&
-                            anchor.href.toLowerCase().indexOf(window.location.origin.toLowerCase()) === 0 &&
-                            !!anchor.closest("li,.movie-card,.movie-item,.film-card,.film-item,.entry-title,.post-title,.movie-list,.movies-list") &&
-                            !anchor.closest("header,nav,footer,.breadcrumb,.pagination,.menu");
-                        return tamilTopicTitle || movieRulzListLink || href.indexOf("magnet:") === 0 ||
+                        var contentListLink = label.trim().length >= 8 &&
+                            !!anchor.closest("li,.movie-card,.movie-item,.film-card,.film-item,.entry,.post,.entry-title,.post-title,.movie-list,.movies-list") &&
+                            !anchor.closest("header,nav,footer,.breadcrumb,.pagination,.menu,.ipsBreadcrumb,.ipsToolList");
+                        return anchor.getAttribute("data-ktele-video-link") === "1" || tamilTopicTitle || contentListLink || href.indexOf("magnet:") === 0 ||
                             /\.(torrent|mkv|mp4|avi|mov|webm|m3u8|mpd)(?:[?#]|$)|\/download(?:\/|[?#]|$)|[?&](do|action)=download|\/(forums\/)?topic(?:\/|-|\?|$)|[?&](showtopic|topic|tid)=|\/(watch|play|stream)\//i.test(href) ||
                             /\b(19|20)\d{2}\b|\b(2160p|1080p|720p|480p|4k|web[\s.-]?dl|bluray|blu[\s.-]?ray|hdrip|hevc|x26[45]|aac|ddp)\b/i.test(label);
                     }
