@@ -7068,7 +7068,7 @@ class MainActivity : ComponentActivity() {
 
         fun isMovieRulzPage(rawUrl: String): Boolean {
             val host = runCatching { Uri.parse(rawUrl).host?.lowercase().orEmpty() }.getOrDefault("")
-            return host == "5movierulz.diamonds" || host.endsWith(".5movierulz.diamonds")
+            return host.contains("movierulz")
         }
 
         fun isMediaOnlySitePage(rawUrl: String): Boolean = isTamilMvPage(rawUrl) || isMovieRulzPage(rawUrl)
@@ -7079,6 +7079,8 @@ class MainActivity : ComponentActivity() {
         var browserHome by remember(initialUrl) { mutableStateOf(selectedBrowserUrl == null) }
         var browserView by remember { mutableStateOf<WebView?>(null) }
         var linksPhotosOnly by remember(initialUrl) { mutableStateOf(isMediaOnlySitePage(initialUrl)) }
+        var mediaOnlySiteSession by remember(initialUrl) { mutableStateOf(isMediaOnlySitePage(initialUrl)) }
+        var fullPageOverride by remember(initialUrl) { mutableStateOf(false) }
 
         fun applyLinksPhotosOnly(view: WebView) {
             val script = """
@@ -7091,7 +7093,9 @@ class MainActivity : ComponentActivity() {
                     }
                     function isMovieRulzSite() {
                         var host = window.location.hostname.toLowerCase();
-                        return host === "5movierulz.diamonds" || host.endsWith(".5movierulz.diamonds");
+                        var title = (document.title || "").toLowerCase();
+                        var pageText = (body.innerText || body.textContent || "").slice(0, 5000).toLowerCase();
+                        return host.indexOf("movierulz") >= 0 || title.indexOf("movierulz") >= 0 || pageText.indexOf("movierulz") >= 0;
                     }
                     function isTamilMvHomePage() {
                         var path = window.location.pathname.toLowerCase();
@@ -7156,7 +7160,7 @@ class MainActivity : ComponentActivity() {
                             try {
                                 var target = new URL(anchor.href, window.location.href);
                                 var host = target.hostname.toLowerCase();
-                                if ((host === "1tamilmv.fr" || host.endsWith(".1tamilmv.fr") || host === "1tamilmv.fi" || host.endsWith(".1tamilmv.fi") || host === "5movierulz.diamonds" || host.endsWith(".5movierulz.diamonds")) && target.href !== window.location.href) return target.href;
+                                if ((host === "1tamilmv.fr" || host.endsWith(".1tamilmv.fr") || host === "1tamilmv.fi" || host.endsWith(".1tamilmv.fi") || host.indexOf("movierulz") >= 0 || host === window.location.hostname.toLowerCase()) && target.href !== window.location.href) return target.href;
                             } catch (error) {}
                         }
                         return null;
@@ -7275,7 +7279,9 @@ class MainActivity : ComponentActivity() {
                 ) {
                     urlText = fallbackUrl
                     browserStartUrl = fallbackUrl
-                    linksPhotosOnly = isMediaOnlySitePage(fallbackUrl)
+                    mediaOnlySiteSession = isMediaOnlySitePage(fallbackUrl)
+                    fullPageOverride = false
+                    linksPhotosOnly = mediaOnlySiteSession
                     browserHome = false
                     view?.loadUrl(fallbackUrl)
                     true
@@ -7318,7 +7324,9 @@ class MainActivity : ComponentActivity() {
 
             urlText = target
             browserStartUrl = target
-            linksPhotosOnly = isMediaOnlySitePage(target)
+            mediaOnlySiteSession = isMediaOnlySitePage(target)
+            fullPageOverride = false
+            linksPhotosOnly = mediaOnlySiteSession
             browserHome = false
             view?.loadUrl(target)
         }
@@ -7494,12 +7502,14 @@ class MainActivity : ComponentActivity() {
                             Text("Bookmark")
                         }
                     }
-                    if (isMediaOnlySitePage(urlText)) {
+                    if (mediaOnlySiteSession || isMediaOnlySitePage(urlText)) {
                         TextButton(onClick = {
                             if (linksPhotosOnly) {
+                                fullPageOverride = true
                                 linksPhotosOnly = false
                                 browserView?.reload()
                             } else {
+                                fullPageOverride = false
                                 linksPhotosOnly = true
                                 browserView?.let { applyLinksPhotosOnly(it) }
                             }
@@ -7589,10 +7599,12 @@ class MainActivity : ComponentActivity() {
                             }
 
                             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-                                val wasMediaOnlySitePage = isMediaOnlySitePage(currentPageUrl)
                                 currentPageUrl = url
-                                if (wasMediaOnlySitePage != isMediaOnlySitePage(url)) {
-                                    linksPhotosOnly = isMediaOnlySitePage(url)
+                                if (isMediaOnlySitePage(url)) {
+                                    mediaOnlySiteSession = true
+                                    if (!fullPageOverride) linksPhotosOnly = true
+                                } else if (!mediaOnlySiteSession) {
+                                    linksPhotosOnly = false
                                 }
                                 pageError = null
                                 super.onPageStarted(view, url, favicon)
@@ -7703,7 +7715,7 @@ class MainActivity : ComponentActivity() {
                                 view.evaluateJavascript(TORRENT_LINK_HOOK, null)
                                 view.evaluateJavascript(POPUP_BLOCKER_HOOK, null)
                                 view.evaluateJavascript(PROMOTIONAL_LANDING_BLOCK_HOOK, null)
-                                if (linksPhotosOnly && isMediaOnlySitePage(url)) {
+                                if (linksPhotosOnly && mediaOnlySiteSession) {
                                     applyLinksPhotosOnly(view)
                                 }
                                 if (!isAutoEmbedUrl(url)) {
