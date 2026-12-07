@@ -2325,6 +2325,17 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
         link.textContent = item.label;
         link.style.cssText = css;
         link.addEventListener("click", function(event) {
+            var torrentHref = directTorrentUrl(item.href || "");
+            if (torrentHref) {
+                event.preventDefault();
+                event.stopPropagation();
+                if (window.KTeleTorrent && typeof window.KTeleTorrent.playTorrent === "function") {
+                    window.KTeleTorrent.playTorrent(torrentHref);
+                } else {
+                    window.location.href = torrentHref;
+                }
+                return;
+            }
             if (item.href) return;
             event.preventDefault();
             if (item.source && typeof item.source.click === "function") {
@@ -2623,7 +2634,14 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
             panel.setAttribute("data-signature", signature);
             panel.replaceChildren();
             function addMediaLink(container, item, type) {
-                var label = item.label || (type === "magnet" ? (/^magnet:/i.test(item.href) ? "MAGNET" : "TORRENT") : "DIRECT VIDEO");
+                var label;
+                if (type === "magnet") {
+                    var torrentKind = /^magnet:/i.test(item.href) ? "MAGNET" : "TORRENT";
+                    var sourceLabel = String(item.label || "").trim();
+                    label = "▶ PLAY " + torrentKind + (sourceLabel && !/^(?:magnet|magnet link|torrent|torrent file)$/i.test(sourceLabel) ? " · " + sourceLabel : "");
+                } else {
+                    label = item.label || "DIRECT VIDEO";
+                }
                 container.appendChild(makeLink({href:item.href,label:label,source:item.source},"display:block;max-width:100%;box-sizing:border-box;padding:11px;border-radius:8px;background:#202630;color:" + (type === "magnet" ? "#23d5f3" : "#f3c765") + "!important;overflow-wrap:anywhere;text-decoration:underline!important;font-weight:700;cursor:pointer;pointer-events:auto"));
             }
             if (isTamilMvForumsHome) {
