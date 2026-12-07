@@ -7206,8 +7206,62 @@ class MainActivity : ComponentActivity() {
                         if (image.closest(".ipsType_richText,.ipsDataItem,.ipsDataItem_main,.ipsStreamItem,.cPost_contentWrap,[itemprop=articleBody],article,figure,.movie-card,.movie-item,.film-card,.film-item,.poster,.entry")) return true;
                         return /(poster|cover|screenshot|backdrop|thumb|upload|release)/i.test(source + " " + alt);
                     }
+                    function filterTamilMvPage() {
+                        var style = document.getElementById("ktele-links-photos-style");
+                        if (!style) {
+                            style = document.createElement("style");
+                            style.id = "ktele-links-photos-style";
+                            (document.head || document.documentElement).appendChild(style);
+                        }
+                        style.textContent = "body{margin:0!important;padding:12px!important;background:#08080b!important;color:#e9edf4!important}[data-ktele-content-row=1]{display:block!important;padding:12px!important;margin:8px 0!important;border:1px solid #30343c!important;border-radius:10px!important;background:#11151b!important;color:#e9edf4!important}a[data-ktele-video-link=1]{display:block!important;color:#16cbe7!important;font-size:16px!important;font-weight:600!important;line-height:1.5!important;padding:8px 0!important}img[data-ktele-post-image=1]{display:block!important;max-width:100%!important;height:auto!important;object-fit:contain!important;margin:8px auto!important}video[data-ktele-video-embed=1]{display:block!important;width:100%!important;max-width:100%!important;height:auto!important;max-height:80vh!important}";
+                        markPlayableMedia();
+                        Array.from(body.querySelectorAll("img")).forEach(function(image) {
+                            if (isPostImage(image)) image.setAttribute("data-ktele-post-image", "1");
+                            else image.style.setProperty("display", "none", "important");
+                        });
+                        var rowSelector = ".ipsDataItem_main,.ipsDataItem,.ipsStreamItem,.cPost_contentWrap,.ipsType_richText,[itemprop=articleBody],article,li,.movie-card,.movie-item,.film-card,.film-item,.entry,.post";
+                        var rows = Array.from(body.querySelectorAll(rowSelector));
+                        var keptRows = [];
+                        rows.forEach(function(row) {
+                            var hasTopicLink = Array.from(row.querySelectorAll("a")).some(function(anchor) {
+                                return isVideoLink(anchor) || !!anchor.closest(".ipsDataItem_title,.ipsStreamItem_title,.ipsType_richText,[itemprop=articleBody],.cPost_contentWrap");
+                            });
+                            var hasPoster = !!row.querySelector("img[data-ktele-post-image='1']");
+                            var hasVideo = !!row.querySelector("video[data-ktele-video-embed='1'],source[data-ktele-video-embed='1']");
+                            if (hasTopicLink || hasPoster || hasVideo) {
+                                row.setAttribute("data-ktele-content-row", "1");
+                                keptRows.push(row);
+                            }
+                        });
+                        Array.from(body.querySelectorAll("a")).forEach(function(anchor) {
+                            var inRow = !!anchor.closest("[data-ktele-content-row='1']");
+                            var heading = !!anchor.closest(".ipsPageHeader,.ipsType_pageTitle");
+                            var contentLink = inRow && (isVideoLink(anchor) || !!anchor.closest(".ipsDataItem_title,.ipsStreamItem_title,.ipsType_richText,[itemprop=articleBody],.cPost_contentWrap"));
+                            if (contentLink || heading) anchor.setAttribute("data-ktele-video-link", "1");
+                            else if (!anchor.querySelector("img[data-ktele-post-image='1']")) anchor.style.setProperty("display", "none", "important");
+                        });
+                        if (keptRows.length === 0) return;
+                        var walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+                        var nodes = [];
+                        while (walker.nextNode()) nodes.push(walker.currentNode);
+                        nodes.forEach(function(node) {
+                            var keeper = node.parentElement && node.parentElement.closest("[data-ktele-content-row='1'],.ipsPageHeader,.ipsType_pageTitle,a[data-ktele-video-link='1']");
+                            if (!keeper) node.remove();
+                        });
+                        Array.from(body.querySelectorAll("*")).reverse().forEach(function(element) {
+                            if (/^(SCRIPT|STYLE|NOSCRIPT|LINK|META)$/.test(element.tagName)) return;
+                            if (element.matches("[data-ktele-content-row='1'],a[data-ktele-video-link='1'],img[data-ktele-post-image='1'],video[data-ktele-video-embed='1'],.ipsPageHeader,.ipsType_pageTitle") ||
+                                element.querySelector("[data-ktele-content-row='1'],a[data-ktele-video-link='1'],img[data-ktele-post-image='1'],video[data-ktele-video-embed='1']")) return;
+                            element.style.setProperty("display", "none", "important");
+                        });
+                    }
                     function filterContent() {
-                        if ((isTamilMvHomePage() || isMovieRulzHomePage()) && filterHomeCategories()) return;
+                        if (isTamilMvSite()) {
+                            if (isTamilMvHomePage() && filterHomeCategories()) return;
+                            filterTamilMvPage();
+                            return;
+                        }
+                        if (isMovieRulzHomePage() && filterHomeCategories()) return;
                         var hasMedia = Array.from(body.querySelectorAll("a")).some(isVideoLink) ||
                             Array.from(body.querySelectorAll("img")).some(isPostImage) ||
                             Array.from(body.querySelectorAll("video,source")).some(function(media) {
