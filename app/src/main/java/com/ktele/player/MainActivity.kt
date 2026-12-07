@@ -2364,6 +2364,8 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
             return /web[\s./-]*hd|itunes[\s./-]*hd|blu[\s./-]*ray|bluray/i.test(label);
         });
         var categoryPageText = window.location.href + " " + (document.title || "");
+        var pagePath = (window.location.pathname || "/").replace(/\/+$/, "") || "/";
+        var isHomePage = pagePath === "/" || (/\/index\.(?:php|html?)$/i.test(pagePath) && !window.location.search);
         var isQualityContent = /web[\s./-]*hd|itunes[\s./-]*hd|blu[\s./-]*ray|bluray/i.test(categoryPageText);
         var isWebHdCategory = /web[\s./-]*hd/i.test(categoryPageText) && /itunes[\s./-]*hd/i.test(categoryPageText) && /blu[\s./-]*ray|bluray/i.test(categoryPageText);
         var languages = [];
@@ -2469,7 +2471,7 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
             panel.setAttribute("aria-label", "Language categories, posters and media links");
         }
         panel.style.cssText = "display:flex;flex-direction:column;gap:12px;box-sizing:border-box;min-height:100vh;padding:14px;background:#101319;color:#f2f4f8;font:14px sans-serif;position:relative;z-index:2147483647;pointer-events:auto";
-        var signature = (isWebHdCategory ? "active-quality" : "") + "#" + (pageTitle || "") + "#" + (qualityCategory ? navigableFromNode(qualityCategory) : "") + "#" + languages.map(function(x){return x.label+"="+x.href;}).join("|") + "#" + posters.map(function(x){return x.src+"="+x.href+"="+x.label;}).join("|") + "#" + torrentLinks.map(function(x){return x.href;}).join("|") + "#" + videoLinks.map(function(x){return x.href;}).join("|") + "#" + [paginationLinks.previous,paginationLinks.next].filter(Boolean).map(function(x){return x.href;}).join("|");
+        var signature = (isHomePage ? "home" : "") + "#" + (isWebHdCategory ? "active-quality" : "") + "#" + (pageTitle || "") + "#" + (qualityCategory ? navigableFromNode(qualityCategory) : "") + "#" + languages.map(function(x){return x.label+"="+x.href;}).join("|") + "#" + posters.map(function(x){return x.src+"="+x.href+"="+x.label;}).join("|") + "#" + torrentLinks.map(function(x){return x.href;}).join("|") + "#" + videoLinks.map(function(x){return x.href;}).join("|") + "#" + [paginationLinks.previous,paginationLinks.next].filter(Boolean).map(function(x){return x.href;}).join("|");
         if (panel.getAttribute("data-signature") !== signature) {
             panel.setAttribute("data-signature", signature);
             panel.replaceChildren();
@@ -2541,6 +2543,10 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
             videoLinks.forEach(function(item) { videoList.appendChild(makeLink(item,"display:block;padding:11px;border-radius:8px;background:#202630;color:#f3c765!important;overflow-wrap:anywhere;text-decoration:underline!important;font-weight:600;cursor:pointer;pointer-events:auto")); });
             if (!videoLinks.length) videoList.textContent = "No video or download link found on this page.";
             panel.appendChild(videoList);
+            }
+            if (isHomePage) {
+                panel.insertBefore(languageHeading, panel.firstChild);
+                panel.insertBefore(languageRow, languageHeading.nextSibling);
             }
 
         }
