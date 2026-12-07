@@ -110,14 +110,20 @@ private fun parseCatalogs(manifest: JSONObject): List<AddonCatalogChoice> {
             val name = item.optString("name").trim().ifBlank { id }
             val extras = item.optJSONArray("extra") ?: JSONArray()
             val supportsSearch = (0 until extras.length()).any { extras.optJSONObject(it)?.optString("name") == "search" }
-            if (id.isNotBlank() && type in setOf("movie", "series")) add(AddonCatalogChoice(id, type, name, supportsSearch))
+            if (id.isNotBlank() && type in setOf("movie", "series") && id !in setOf("new-and-upcoming-movies", "new-and-returning-series")) {
+                add(AddonCatalogChoice(id, type, name, supportsSearch))
+            }
         }
     }
 }
 
-private suspend fun loadCatalogItems(catalog: AddonCatalogChoice, search: String): List<AddonTitleItem> {
-    val searchPath = if (search.isBlank()) "" else "/search=${Uri.encode(search.trim())}"
-    val url = "${NUVIO_BASE_URL}/catalog/${Uri.encode(catalog.type)}/${Uri.encode(catalog.id)}${searchPath}.json"
+private suspend fun loadCatalogItems(catalog: AddonCatalogChoice, search: String, genre: String? = null): List<AddonTitleItem> {
+    val extras = buildList {
+        if (search.isNotBlank()) add("search=${Uri.encode(search.trim())}")
+        if (!genre.isNullOrBlank()) add("genre=${Uri.encode(genre.trim())}")
+    }
+    val extraPath = extras.joinToString(separator = "", prefix = "") { "/$it" }
+    val url = "${NUVIO_BASE_URL}/catalog/${Uri.encode(catalog.type)}/${Uri.encode(catalog.id)}${extraPath}.json"
     val response = fetchAddonJson(url)
     val metas = response.optJSONArray("metas") ?: JSONArray()
     return buildList {
@@ -236,7 +242,7 @@ private suspend fun loadTorrentioStreams(type: String, id: String): List<Stremio
 }
 
 @Composable
-fun StremioCatalogScreen(onBack: () -> Unit, onPlay: (StremioPlaybackSource) -> Unit) {
+fun StremioCatalogScreen(initialCatalogId: String? = null, onBack: () -> Unit, onPlay: (StremioPlaybackSource) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var catalogs by remember { mutableStateOf<List<AddonCatalogChoice>>(emptyList()) }
@@ -250,6 +256,7 @@ fun StremioCatalogScreen(onBack: () -> Unit, onPlay: (StremioPlaybackSource) -> 
     var submittedSearch by remember { mutableStateOf("") }
     var videoFilter by remember { mutableStateOf("All") }
     var audioFilter by remember { mutableStateOf("All") }
+    var languageFilter by remember { mutableStateOf<String?>(null) }
     var loadingManifest by remember { mutableStateOf(true) }
     var loadingCatalog by remember { mutableStateOf(false) }
     var loadingEpisodes by remember { mutableStateOf(false) }
@@ -279,7 +286,7 @@ fun StremioCatalogScreen(onBack: () -> Unit, onPlay: (StremioPlaybackSource) -> 
             }
             catalogs = loaded
             torrentioReady = true
-            selectedCatalog = loaded.firstOrNull { it.id == "trending-movies" } ?: loaded.firstOrNull { it.type == "movie" } ?: loaded.firstOrNull()
+            selectedCatalog = loaded.firstOrNull { it.id == initialCatalogId } ?: loaded.firstOrNull { it.id == "trending-movies" } ?: loaded.firstOrNull { it.type == "movie" } ?: loaded.firstOrNull()
         } catch (exception: Exception) {
             error = "Could not connect to Nuvio/Torrentio: ${exception.message ?: "check your connection"}"
         } finally {
@@ -287,7 +294,7 @@ fun StremioCatalogScreen(onBack: () -> Unit, onPlay: (StremioPlaybackSource) -> 
         }
     }
 
-    LaunchedEffect(selectedCatalog?.id, selectedCatalog?.type, submittedSearch, catalogs) {
+    LaunchedEffect(selectedCatalog?.id, selectedCatalog?.type, submittedSearch, catalogs, languageFilter) {
         if (catalogs.isEmpty() || (submittedSearch.isBlank() && selectedCatalog == null)) return@LaunchedEffect
         loadingCatalog = true
         error = ""
@@ -296,10 +303,21 @@ fun StremioCatalogScreen(onBack: () -> Unit, onPlay: (StremioPlaybackSource) -> 
         selectedEpisode = null
         sources = emptyList()
         try {
-            titles = if (submittedSearch.isNotBlank()) {
-                loadGlobalSearch(catalogs, submittedSearch)
-            } else {
-                loadCatalogItems(selectedCatalog ?: throw IOException("Select a catalog"), "")
+            val currentCatalog = selectedCatalog ?: throw IOException("Select a catalog")
+            titles = when {
+                languageFilter == "Malayalam" || languageFilter == "Tamil" -> {
+                    val popularId = if (currentCatalog.type == "series") "popular-series" else "popular-movies"
+                    val popular = catalogs.firstOrNull { it.id == popularId } ?: currentCatalog
+                    val query = listOfNotNull(languageFilter, submittedSearch.takeIf { it.isNotBlank() }).joinToString(" ")
+                    loadCatalogItems(popular, query)
+                }
+                languageFilter != null -> {
+                    val languageId = if (currentCatalog.type == "series") "series-by-language" else "movies-by-language"
+                    val languageCatalog = catalogs.firstOrNull { it.id == languageId } ?: currentCatalog
+                    loadCatalogItems(languageCatalog, submittedSearch, genre = languageFilter)
+                }
+                submittedSearch.isNotBlank() -> loadGlobalSearch(catalogs, submittedSearch)
+                else -> loadCatalogItems(currentCatalog, "")
             }
         } catch (exception: Exception) {
             titles = emptyList()
@@ -401,7 +419,7 @@ fun StremioCatalogScreen(onBack: () -> Unit, onPlay: (StremioPlaybackSource) -> 
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.weight(1f)) {
                 Text("Torrent Live Movies & Series", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text("Nuvio catalog · Torrentio streams · Magnet Player", color = Color(0xFFB9C2D0), fontSize = 12.sp)
+                Text("Nuvio catalog · Torrent streams · In-app player", color = Color(0xFFB9C2D0), fontSize = 12.sp)
             }
             TextButton(onClick = onBack) { Text("Back", color = Color(0xFF13CFF0)) }
         }
@@ -420,10 +438,18 @@ fun StremioCatalogScreen(onBack: () -> Unit, onPlay: (StremioPlaybackSource) -> 
                     catalogs.forEach { catalog ->
                         FilterPill(catalog.name, selectedCatalog?.id == catalog.id && selectedCatalog?.type == catalog.type) {
                             selectedCatalog = catalog
+                            languageFilter = null
                             searchText = ""
                             submittedSearch = ""
                         }
                     }
+                }
+            }
+            Text("BROWSE BY LANGUAGE", color = Color(0xFF13CFF0), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                FilterPill("All", languageFilter == null) { languageFilter = null }
+                listOf("Malayalam", "Tamil", "English", "Hindi").forEach { language ->
+                    FilterPill(language, languageFilter == language) { languageFilter = language }
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -504,6 +530,7 @@ fun StremioCatalogScreen(onBack: () -> Unit, onPlay: (StremioPlaybackSource) -> 
                     availableAudio.forEach { quality -> FilterPill(quality, audioFilter == quality) { audioFilter = quality } }
                 }
                 Text("Sources · ${filteredSources.size}", color = Color.White, fontWeight = FontWeight.SemiBold)
+                Text("Higher seed counts usually buffer better; try another source if playback stalls.", color = Color(0xFFB9C2D0), fontSize = 12.sp)
                 filteredSources.forEach { source ->
                     SourceCard(source, { onPlay(source) }, {
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
