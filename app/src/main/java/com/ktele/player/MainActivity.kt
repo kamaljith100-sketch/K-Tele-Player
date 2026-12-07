@@ -7065,30 +7065,53 @@ class MainActivity : ComponentActivity() {
             return host == "1tamilmv.fr" || host.endsWith(".1tamilmv.fr") ||
                 host == "1tamilmv.fi" || host.endsWith(".1tamilmv.fi")
         }
+
+        fun isMovieRulzPage(rawUrl: String): Boolean {
+            val host = runCatching { Uri.parse(rawUrl).host?.lowercase().orEmpty() }.getOrDefault("")
+            return host == "5movierulz.diamonds" || host.endsWith(".5movierulz.diamonds")
+        }
+
+        fun isMediaOnlySitePage(rawUrl: String): Boolean = isTamilMvPage(rawUrl) || isMovieRulzPage(rawUrl)
         var urlText by remember(initialUrl) { mutableStateOf(initialUrl) }
         var searchQuery by remember { mutableStateOf("") }
         var pageError by remember(initialUrl) { mutableStateOf<String?>(null) }
         var browserStartUrl by remember(initialUrl) { mutableStateOf(initialUrl) }
         var browserHome by remember(initialUrl) { mutableStateOf(selectedBrowserUrl == null) }
         var browserView by remember { mutableStateOf<WebView?>(null) }
-        var linksPhotosOnly by remember(initialUrl) { mutableStateOf(isTamilMvPage(initialUrl)) }
+        var linksPhotosOnly by remember(initialUrl) { mutableStateOf(isMediaOnlySitePage(initialUrl)) }
 
         fun applyLinksPhotosOnly(view: WebView) {
             val script = """
                 (function() {
                     var body = document.body;
                     if (!body) return;
+                    function isTamilMvSite() {
+                        var host = window.location.hostname.toLowerCase();
+                        return host === "1tamilmv.fr" || host.endsWith(".1tamilmv.fr") || host === "1tamilmv.fi" || host.endsWith(".1tamilmv.fi");
+                    }
+                    function isMovieRulzSite() {
+                        var host = window.location.hostname.toLowerCase();
+                        return host === "5movierulz.diamonds" || host.endsWith(".5movierulz.diamonds");
+                    }
                     function isTamilMvHomePage() {
                         var path = window.location.pathname.toLowerCase();
-                        return (path === "/" || path === "/index.php") && !window.location.search && !window.location.hash;
+                        return isTamilMvSite() && (path === "/" || path === "/index.php") && !window.location.search && !window.location.hash;
+                    }
+                    function isMovieRulzHomePage() {
+                        var path = window.location.pathname.toLowerCase();
+                        return isMovieRulzSite() && (path === "/" || path === "/index.php") && !window.location.search && !window.location.hash;
                     }
                     function filterHomeCategories() {
-                        var wanted = ["malayalam", "tamil", "english", "hindi"];
+                        var wanted = ["malayalam", "hindi", "tamil", "english"];
+                        var movieRulz = isMovieRulzHomePage();
                         var found = Object.create(null);
                         Array.from(body.querySelectorAll("a")).forEach(function(anchor) {
-                            var label = (anchor.innerText || anchor.textContent || "")
-                                .replace(/\s+/g, " ").trim().toLowerCase().replace(/\s+\d+$/, "");
-                            if (wanted.indexOf(label) >= 0 && anchor.getAttribute("href") && !found[label]) found[label] = anchor;
+                            var label = (anchor.innerText || anchor.textContent || "").replace(/\s+/g, " ").trim().toLowerCase().replace(/\s+\d+$/, "");
+                            if (wanted.indexOf(label) >= 0 && anchor.getAttribute("href")) {
+                                if (!found[label] || label === "english") found[label] = anchor;
+                            } else if (movieRulz && label === "hollywood" && !found.english && anchor.getAttribute("href")) {
+                                found.english = anchor;
+                            }
                         });
                         if (!wanted.some(function(label) { return !!found[label]; })) return false;
                         var panel = document.getElementById("ktele-home-language-only");
@@ -7098,24 +7121,24 @@ class MainActivity : ComponentActivity() {
                             document.body.appendChild(panel);
                         }
                         panel.style.cssText = "display:flex;flex-direction:column;gap:12px;min-height:100vh;box-sizing:border-box;padding:24px;background:#08080b;color:#fff;font:16px sans-serif";
-                        var ordered = wanted.map(function(label) { return found[label]; }).filter(Boolean);
+                        var ordered = wanted.filter(function(label) { return !!found[label]; }).map(function(label) { return { label: label, anchor: found[label] }; });
                         var current = Array.from(panel.querySelectorAll("a"));
-                        var sameOrder = current.length === ordered.length && current.every(function(anchor, index) { return anchor === ordered[index]; });
+                        var sameOrder = current.length === ordered.length && current.every(function(anchor, index) { return anchor === ordered[index].anchor; });
                         if (!sameOrder) {
                             panel.replaceChildren();
-                            ordered.forEach(function(anchor) { panel.appendChild(anchor); });
+                            ordered.forEach(function(item) { panel.appendChild(item.anchor); });
                         }
                         var heading = document.getElementById("ktele-home-forum-heading");
                         if (!heading) {
                             heading = document.createElement("div");
                             heading.id = "ktele-home-forum-heading";
-                            heading.textContent = "Forums";
                             heading.style.cssText = "color:#e9edf4;font-size:18px;font-weight:700;padding:4px 2px 8px";
                         }
+                        heading.textContent = movieRulz ? "Categories" : "Forums";
                         if (heading.parentElement !== panel) panel.insertBefore(heading, panel.firstChild);
-                        ordered.forEach(function(anchor) {
-                            var label = (anchor.innerText || anchor.textContent || "").replace(/\s+/g, " ").trim().toLowerCase().replace(/\s+\d+$/, "");
-                            var display = label.charAt(0).toUpperCase() + label.slice(1);
+                        ordered.forEach(function(item) {
+                            var anchor = item.anchor;
+                            var display = item.label.charAt(0).toUpperCase() + item.label.slice(1);
                             if (anchor.textContent.trim() !== display) anchor.textContent = display;
                             anchor.style.cssText = "display:flex;align-items:center;justify-content:center;min-height:54px;padding:0 18px;border-radius:14px;background:#20242d;color:#16cbe7;text-decoration:none;font-weight:600";
                         });
@@ -7133,7 +7156,7 @@ class MainActivity : ComponentActivity() {
                             try {
                                 var target = new URL(anchor.href, window.location.href);
                                 var host = target.hostname.toLowerCase();
-                                if ((host === "1tamilmv.fr" || host.endsWith(".1tamilmv.fr") || host === "1tamilmv.fi" || host.endsWith(".1tamilmv.fi")) && target.href !== window.location.href) return target.href;
+                                if ((host === "1tamilmv.fr" || host.endsWith(".1tamilmv.fr") || host === "1tamilmv.fi" || host.endsWith(".1tamilmv.fi") || host === "5movierulz.diamonds" || host.endsWith(".5movierulz.diamonds")) && target.href !== window.location.href) return target.href;
                             } catch (error) {}
                         }
                         return null;
@@ -7151,11 +7174,11 @@ class MainActivity : ComponentActivity() {
                         if (image.closest("header,nav,footer,.ipsBreadcrumb,.ipsToolList,.ipsPageHeader")) return false;
                         var link = image.closest("a");
                         if (link && isVideoLink(link)) return true;
-                        if (image.closest(".ipsType_richText,.ipsDataItem,.ipsDataItem_main,.ipsStreamItem,.cPost_contentWrap,[itemprop=articleBody],article")) return true;
+                        if (image.closest(".ipsType_richText,.ipsDataItem,.ipsDataItem_main,.ipsStreamItem,.cPost_contentWrap,[itemprop=articleBody],article,figure,.movie-card,.movie-item,.film-card,.film-item,.poster,.entry")) return true;
                         return /(poster|cover|screenshot|backdrop|thumb|upload|release)/i.test(source + " " + alt);
                     }
                     function filterContent() {
-                        if (isTamilMvHomePage() && filterHomeCategories()) return;
+                        if ((isTamilMvHomePage() || isMovieRulzHomePage()) && filterHomeCategories()) return;
                         var hasMedia = Array.from(body.querySelectorAll("a")).some(isVideoLink) ||
                             Array.from(body.querySelectorAll("img")).some(isPostImage);
                         if (!hasMedia) {
@@ -7252,7 +7275,7 @@ class MainActivity : ComponentActivity() {
                 ) {
                     urlText = fallbackUrl
                     browserStartUrl = fallbackUrl
-                    linksPhotosOnly = isTamilMvPage(fallbackUrl)
+                    linksPhotosOnly = isMediaOnlySitePage(fallbackUrl)
                     browserHome = false
                     view?.loadUrl(fallbackUrl)
                     true
@@ -7295,7 +7318,7 @@ class MainActivity : ComponentActivity() {
 
             urlText = target
             browserStartUrl = target
-            linksPhotosOnly = isTamilMvPage(target)
+            linksPhotosOnly = isMediaOnlySitePage(target)
             browserHome = false
             view?.loadUrl(target)
         }
@@ -7471,7 +7494,7 @@ class MainActivity : ComponentActivity() {
                             Text("Bookmark")
                         }
                     }
-                    if (isTamilMvPage(urlText)) {
+                    if (isMediaOnlySitePage(urlText)) {
                         TextButton(onClick = {
                             if (linksPhotosOnly) {
                                 linksPhotosOnly = false
@@ -7566,10 +7589,10 @@ class MainActivity : ComponentActivity() {
                             }
 
                             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-                                val wasTamilMvPage = isTamilMvPage(currentPageUrl)
+                                val wasMediaOnlySitePage = isMediaOnlySitePage(currentPageUrl)
                                 currentPageUrl = url
-                                if (wasTamilMvPage != isTamilMvPage(url)) {
-                                    linksPhotosOnly = isTamilMvPage(url)
+                                if (wasMediaOnlySitePage != isMediaOnlySitePage(url)) {
+                                    linksPhotosOnly = isMediaOnlySitePage(url)
                                 }
                                 pageError = null
                                 super.onPageStarted(view, url, favicon)
@@ -7680,7 +7703,7 @@ class MainActivity : ComponentActivity() {
                                 view.evaluateJavascript(TORRENT_LINK_HOOK, null)
                                 view.evaluateJavascript(POPUP_BLOCKER_HOOK, null)
                                 view.evaluateJavascript(PROMOTIONAL_LANDING_BLOCK_HOOK, null)
-                                if (linksPhotosOnly && isTamilMvPage(url)) {
+                                if (linksPhotosOnly && isMediaOnlySitePage(url)) {
                                     applyLinksPhotosOnly(view)
                                 }
                                 if (!isAutoEmbedUrl(url)) {
