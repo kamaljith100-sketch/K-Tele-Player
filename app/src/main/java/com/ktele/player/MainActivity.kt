@@ -6,6 +6,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
+import android.media.AudioManager
 import android.widget.Toast
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -37,10 +38,13 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -63,6 +67,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -99,6 +104,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.consume
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
@@ -121,6 +128,8 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
@@ -4474,6 +4483,12 @@ class MainActivity : ComponentActivity() {
             mutableStateOf("")
         }
         var qualityOverlayVisible by remember(item.fileId) { mutableStateOf(false) }
+        var controlsLocked by remember(item.fileId) { mutableStateOf(false) }
+        var fillScreen by remember(item.fileId) { mutableStateOf(false) }
+        var trackDialogType by remember(item.fileId) { mutableStateOf<Int?>(null) }
+        var gestureHint by remember(item.fileId) { mutableStateOf<String?>(null) }
+        val audioManager = remember(context) { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+        val maxMusicVolume = remember(audioManager) { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
         var playbackHasStarted by remember(item.fileId, item.localPath, item.torrent) { mutableStateOf(false) }
         var playerView by remember(item.fileId, item.localPath, item.torrent) { mutableStateOf<PlayerView?>(null) }
         var activeVideoQuality by remember(item.fileId) { mutableStateOf(item.videoQuality) }
@@ -4740,9 +4755,6 @@ class MainActivity : ComponentActivity() {
                     val detected = listOf(codec, channels).filter { it.isNotBlank() }.distinct().joinToString(" · ")
                     if (detected.isNotBlank()) activeAudioQuality = detected
                 }
-                if (playbackHasStarted) {
-                    showSubtitleColorOptions = false
-                }
                 estimatedStartSeconds =
                     if (currentState != Player.STATE_BUFFERING) {
                         null
@@ -4802,12 +4814,58 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        LaunchedEffect(gestureHint) {
+            if (gestureHint != null) {
+                delay(1_000L)
+                gestureHint = null
+            }
+        }
+
         BackHandler {
             playing = null
         }
 
         Box(
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(item.fileId, controlsLocked) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        if (controlsLocked || down.position.y > size.height * 0.82f) return@awaitEachGesture
+                        val startX = down.position.x
+                        val startY = down.position.y
+                        val startVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                        val initialBrightness = activity?.window?.attributes?.screenBrightness
+                            ?.takeIf { it >= 0f } ?: 0.5f
+                        var adjusting = false
+                        var pressed = true
+                        while (pressed) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull() ?: break
+                            val dx = change.position.x - startX
+                            val dy = change.position.y - startY
+                            if (!adjusting && kotlin.math.abs(dy) > 24f && kotlin.math.abs(dy) > kotlin.math.abs(dx) * 1.2f) adjusting = true
+                            if (adjusting) {
+                                change.consume()
+                                val fraction = (-dy / size.height.coerceAtLeast(1).toFloat()).coerceIn(-1f, 1f)
+                                if (startX < size.width / 2f) {
+                                    val brightness = (initialBrightness + fraction).coerceIn(0.05f, 1f)
+                                    activity?.window?.let { window ->
+                                        val attributes = window.attributes
+                                        attributes.screenBrightness = brightness
+                                        window.attributes = attributes
+                                    }
+                                    gestureHint = "Brightness " + (brightness * 100f).toInt() + "%"
+                                } else {
+                                    val volume = (startVolume + fraction * maxMusicVolume).toInt().coerceIn(0, maxMusicVolume)
+                                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, volume, 0)
+                                    gestureHint = "Volume " + (volume * 100 / maxMusicVolume) + "%"
+                                }
+                            }
+                            pressed = event.changes.any { it.pressed }
+                        }
+                    }
+                }
         ) {
             if (!playbackHasStarted) {
                 AppLogo(
@@ -4827,17 +4885,26 @@ class MainActivity : ComponentActivity() {
                             subtitleCaptionStyle(selectedSubtitlePreset.color.toInt())
                         )
                         keepScreenOn = true
-                        useController = true
+                        useController = !controlsLocked
                         controllerShowTimeoutMs = 2_500
                         controllerAutoShow = false
                         setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
                             qualityOverlayVisible = playbackHasStarted && visibility == View.VISIBLE
                         })
-                        resizeMode =
+                        resizeMode = if (fillScreen) {
                             AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                        } else {
+                            AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        }
                     }
                 },
                 update = { playerView ->
+                    playerView.useController = !controlsLocked
+                    playerView.resizeMode = if (fillScreen) {
+                        AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                    } else {
+                        AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    }
                     playerView.subtitleView?.setStyle(
                         subtitleCaptionStyle(selectedSubtitlePreset.color.toInt())
                     )
@@ -4864,57 +4931,54 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            Column(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(16.dp),
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (item.torrent == null && !playbackHasStarted) {
-                    Button(
-                        onClick = {
-                            showSubtitleColorOptions = !showSubtitleColorOptions
+            if (qualityOverlayVisible && !controlsLocked) {
+                Column(
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(start = 8.dp, end = 8.dp, bottom = 82.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Surface(color = Color(0xCC101319), shape = RoundedCornerShape(16.dp)) {
+                        Row(modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = { player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L)) }) { Text("↶ 10") }
+                            TextButton(onClick = { if (player.isPlaying) player.pause() else player.play() }) { Text(if (isVideoPlaying) "Ⅱ" else "▶") }
+                            TextButton(onClick = { val end = player.duration; val target = player.currentPosition + 10_000L; player.seekTo(if (end > 0L) target.coerceAtMost(end) else target) }) { Text("10 ↷") }
                         }
-                    ) {
-                        Text("Subtitle: ${selectedSubtitlePreset.label}")
                     }
+                    Surface(color = Color(0xCC101319), shape = RoundedCornerShape(16.dp)) {
+                        Row(modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = { trackDialogType = C.TRACK_TYPE_AUDIO }) { Text("Audio") }
+                            TextButton(onClick = { trackDialogType = C.TRACK_TYPE_TEXT }) { Text("Subtitles") }
+                            TextButton(onClick = { showSubtitleColorOptions = true }) { Text("Color") }
+                            TextButton(onClick = {
+                                fillScreen = !fillScreen
+                                playerView?.resizeMode = if (fillScreen) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            }) { Text(if (fillScreen) "Aspect: Fill" else "Aspect: Fit") }
+                            TextButton(onClick = {
+                                controlsLocked = true
+                                qualityOverlayVisible = false
+                                playerView?.hideController()
+                                playerView?.useController = false
+                            }) { Text("Lock") }
+                        }
+                    }
+                }
+            }
 
-                    if (showSubtitleColorOptions) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                            shape = RoundedCornerShape(12.dp),
-                            tonalElevation = 6.dp
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text("Subtitle color")
-                                subtitleColorPresets.forEach { preset ->
-                                    TextButton(
-                                        onClick = {
-                                            subtitleColorId = preset.id
-                                            preferences.edit()
-                                                .putString(SUBTITLE_COLOR_KEY, preset.id)
-                                                .apply()
-                                            showSubtitleColorOptions = false
-                                        },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text(
-                                            text = if (preset.id == subtitleColorId) {
-                                                "✓ ${preset.label}"
-                                            } else {
-                                                preset.label
-                                            },
-                                            color = Color(preset.color)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+            if (controlsLocked) {
+                Button(
+                    onClick = {
+                        controlsLocked = false
+                        playerView?.useController = true
+                        playerView?.showController()
+                        qualityOverlayVisible = true
+                    },
+                    modifier = Modifier.align(Alignment.TopEnd).padding(14.dp)
+                ) { Text("🔒 Locked · Tap to unlock") }
+            }
+
+            gestureHint?.let { hint ->
+                Surface(modifier = Modifier.align(Alignment.Center), color = Color(0xDD101010), shape = RoundedCornerShape(18.dp)) {
+                    Text(hint, color = Color.White, modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp))
                 }
             }
 
@@ -4957,6 +5021,79 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+
+        val selectedTrackType = trackDialogType
+        if (selectedTrackType != null) {
+            val choices = player.currentTracks.groups.flatMap { group ->
+                if (group.type != selectedTrackType) emptyList()
+                else (0 until group.length).filter { group.isTrackSupported(it) }.map { group to it }
+            }
+            fun applyTrackChoice(choice: Pair<Tracks.Group, Int>?) {
+                val builder = player.trackSelectionParameters.buildUpon()
+                    .clearOverridesOfType(selectedTrackType)
+                    .setTrackTypeDisabled(selectedTrackType, choice == null && selectedTrackType == C.TRACK_TYPE_TEXT)
+                if (choice != null) {
+                    builder.setTrackTypeDisabled(selectedTrackType, false)
+                    builder.addOverride(TrackSelectionOverride(choice.first.mediaTrackGroup, listOf(choice.second)))
+                } else if (selectedTrackType != C.TRACK_TYPE_TEXT) {
+                    builder.setTrackTypeDisabled(selectedTrackType, false)
+                }
+                player.trackSelectionParameters = builder.build()
+                trackDialogType = null
+            }
+            fun trackLabel(group: Tracks.Group, index: Int): String {
+                val format = group.getTrackFormat(index)
+                return listOfNotNull(
+                    format.label?.takeIf { it.isNotBlank() },
+                    format.language?.takeIf { it.isNotBlank() },
+                    format.codecs?.takeIf { it.isNotBlank() },
+                    if (selectedTrackType == C.TRACK_TYPE_AUDIO && format.channelCount > 0) format.channelCount.toString() + "ch" else null
+                ).distinct().joinToString(" · ").ifBlank { "Track " + (index + 1) }
+            }
+            AlertDialog(
+                onDismissRequest = { trackDialogType = null },
+                title = { Text(if (selectedTrackType == C.TRACK_TYPE_AUDIO) "Audio track" else "Subtitles") },
+                text = {
+                    Column(modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                        if (selectedTrackType == C.TRACK_TYPE_TEXT) {
+                            TextButton(onClick = { applyTrackChoice(null) }, modifier = Modifier.fillMaxWidth()) { Text("Off", modifier = Modifier.fillMaxWidth()) }
+                        } else {
+                            TextButton(onClick = { applyTrackChoice(null) }, modifier = Modifier.fillMaxWidth()) { Text("Auto / device default", modifier = Modifier.fillMaxWidth()) }
+                        }
+                        if (choices.isEmpty()) Text("No tracks available in this file.", modifier = Modifier.padding(12.dp))
+                        choices.forEach { choice ->
+                            TextButton(onClick = { applyTrackChoice(choice) }, modifier = Modifier.fillMaxWidth()) {
+                                Text(trackLabel(choice.first, choice.second), modifier = Modifier.fillMaxWidth())
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { trackDialogType = null }) { Text("Close") } }
+            )
+        }
+        if (showSubtitleColorOptions) {
+            AlertDialog(
+                onDismissRequest = { showSubtitleColorOptions = false },
+                title = { Text("Subtitle text color") },
+                text = {
+                    Column {
+                        subtitleColorPresets.forEach { preset ->
+                            TextButton(
+                                onClick = {
+                                    subtitleColorId = preset.id
+                                    preferences.edit().putString(SUBTITLE_COLOR_KEY, preset.id).apply()
+                                    showSubtitleColorOptions = false
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(if (preset.id == subtitleColorId) "✓ " + preset.label else preset.label, color = Color(preset.color))
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showSubtitleColorOptions = false }) { Text("Close") } }
+            )
         }
     }
 
