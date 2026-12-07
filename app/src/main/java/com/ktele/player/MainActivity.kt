@@ -7080,6 +7080,7 @@ class MainActivity : ComponentActivity() {
         var browserView by remember { mutableStateOf<WebView?>(null) }
         var linksPhotosOnly by remember(initialUrl) { mutableStateOf(isMediaOnlySitePage(initialUrl)) }
         var mediaOnlySiteSession by remember(initialUrl) { mutableStateOf(isMediaOnlySitePage(initialUrl)) }
+        var mediaOnlySiteKind by remember(initialUrl) { mutableStateOf(when { isTamilMvPage(initialUrl) -> "tamil"; isMovieRulzPage(initialUrl) -> "movierulz"; else -> "" }) }
         var fullPageOverride by remember(initialUrl) { mutableStateOf(false) }
 
         fun applyLinksPhotosOnly(view: WebView) {
@@ -7087,15 +7088,16 @@ class MainActivity : ComponentActivity() {
                 (function() {
                     var body = document.body;
                     if (!body) return;
+                    var appSiteKind = "$mediaOnlySiteKind";
                     function isTamilMvSite() {
                         var host = window.location.hostname.toLowerCase();
-                        return host === "1tamilmv.fr" || host.endsWith(".1tamilmv.fr") || host === "1tamilmv.fi" || host.endsWith(".1tamilmv.fi");
+                        return appSiteKind === "tamil" || host === "1tamilmv.fr" || host.endsWith(".1tamilmv.fr") || host === "1tamilmv.fi" || host.endsWith(".1tamilmv.fi");
                     }
                     function isMovieRulzSite() {
                         var host = window.location.hostname.toLowerCase();
                         var title = (document.title || "").toLowerCase();
                         var pageText = (body.innerText || body.textContent || "").slice(0, 5000).toLowerCase();
-                        return host.indexOf("movierulz") >= 0 || title.indexOf("movierulz") >= 0 || pageText.indexOf("movierulz") >= 0;
+                        return appSiteKind === "movierulz" || host.indexOf("movierulz") >= 0 || title.indexOf("movierulz") >= 0 || pageText.indexOf("movierulz") >= 0;
                     }
                     function isTamilMvHomePage() {
                         var path = window.location.pathname.toLowerCase();
@@ -7366,6 +7368,7 @@ class MainActivity : ComponentActivity() {
                 ) {
                     urlText = fallbackUrl
                     browserStartUrl = fallbackUrl
+                    mediaOnlySiteKind = when { isTamilMvPage(fallbackUrl) -> "tamil"; isMovieRulzPage(fallbackUrl) -> "movierulz"; else -> "" }
                     mediaOnlySiteSession = isMediaOnlySitePage(fallbackUrl)
                     fullPageOverride = false
                     linksPhotosOnly = mediaOnlySiteSession
@@ -7411,6 +7414,7 @@ class MainActivity : ComponentActivity() {
 
             urlText = target
             browserStartUrl = target
+            mediaOnlySiteKind = when { isTamilMvPage(target) -> "tamil"; isMovieRulzPage(target) -> "movierulz"; else -> "" }
             mediaOnlySiteSession = isMediaOnlySitePage(target)
             fullPageOverride = false
             linksPhotosOnly = mediaOnlySiteSession
@@ -7693,6 +7697,8 @@ class MainActivity : ComponentActivity() {
 
                             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                                 currentPageUrl = url
+                                if (isTamilMvPage(url)) mediaOnlySiteKind = "tamil"
+                                else if (isMovieRulzPage(url)) mediaOnlySiteKind = "movierulz"
                                 if (isMediaOnlySitePage(url)) {
                                     mediaOnlySiteSession = true
                                     if (!fullPageOverride) linksPhotosOnly = true
