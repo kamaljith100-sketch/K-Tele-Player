@@ -7133,6 +7133,20 @@ class MainActivity : ComponentActivity() {
                         });
                         return true;
                     }
+                    function findTopicListingTarget() {
+                        var anchors = Array.from(body.querySelectorAll("a"));
+                        for (var index = 0; index < anchors.length; index++) {
+                            var anchor = anchors[index];
+                            var label = (anchor.innerText || anchor.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
+                            if (!/go to topic listing/.test(label) || !anchor.href) continue;
+                            try {
+                                var target = new URL(anchor.href, window.location.href);
+                                var host = target.hostname.toLowerCase();
+                                if ((host === "1tamilmv.fr" || host.endsWith(".1tamilmv.fr") || host === "1tamilmv.fi" || host.endsWith(".1tamilmv.fi")) && target.href !== window.location.href) return target.href;
+                            } catch (error) {}
+                        }
+                        return null;
+                    }
                     function isVideoLink(anchor) {
                         var href = (anchor.getAttribute("href") || "").toLowerCase();
                         var label = (anchor.innerText || anchor.textContent || "").toLowerCase();
@@ -7157,6 +7171,21 @@ class MainActivity : ComponentActivity() {
                                 return;
                             }
                             if (filterHomeCategories()) return;
+                        }
+                        var hasMedia = Array.from(body.querySelectorAll("a")).some(isVideoLink) ||
+                            Array.from(body.querySelectorAll("img")).some(isPostImage);
+                        if (!hasMedia) {
+                            var topicListingTarget = findTopicListingTarget();
+                            if (topicListingTarget) {
+                                try {
+                                    var redirectKey = "ktele-topic-listing:" + window.location.href;
+                                    if (!window.sessionStorage.getItem(redirectKey)) {
+                                        window.sessionStorage.setItem(redirectKey, "1");
+                                        window.location.replace(topicListingTarget);
+                                        return;
+                                    }
+                                } catch (error) {}
+                            }
                         }
                         var style = document.getElementById("ktele-links-photos-style");
                         if (!style) {
