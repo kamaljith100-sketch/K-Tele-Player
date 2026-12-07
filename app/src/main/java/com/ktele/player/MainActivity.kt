@@ -2364,6 +2364,7 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
             return /web[\s./-]*hd|itunes[\s./-]*hd|blu[\s./-]*ray|bluray/i.test(label);
         });
         var categoryPageText = window.location.href + " " + (document.title || "");
+        var isQualityContent = /web[\s./-]*hd|itunes[\s./-]*hd|blu[\s./-]*ray|bluray/i.test(categoryPageText);
         var isWebHdCategory = /web[\s./-]*hd/i.test(categoryPageText) && /itunes[\s./-]*hd/i.test(categoryPageText) && /blu[\s./-]*ray|bluray/i.test(categoryPageText);
         var languages = [];
         groups.forEach(function(group) {
@@ -2478,7 +2479,6 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
                 h.style.cssText = "font-size:17px;padding:10px 0 2px;border-top:1px solid #343a45";
                 return h;
             }
-            if (!isWebHdCategory) {
             var posterSectionHeading = document.createElement("strong");
             posterSectionHeading.textContent = "Video poster & title";
             posterSectionHeading.style.cssText = "font-size:17px;padding:2px 0";
@@ -2509,7 +2509,6 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
             if (!posters.length) posterGrid.textContent = "No poster photos found on this page.";
             panel.appendChild(posterGrid);
 
-            }
             if (qualityCategory || isWebHdCategory) {
                 var categoryHeading = document.createElement("strong");
                 categoryHeading.textContent = "WEB-HD / iTunes-HD / BluRay";
@@ -2528,16 +2527,6 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
             languages.forEach(function(item) { languageRow.appendChild(makeLink(item,"display:inline-flex;align-items:center;min-height:42px;padding:0 14px;border-radius:9px;background:#282d37;color:#f3f6fc!important;text-decoration:none!important;font-weight:700;cursor:pointer;pointer-events:auto")); });
             if (!languages.length) languageRow.textContent = "No language categories found on this page.";
             panel.appendChild(languageRow);
-            if (isWebHdCategory && (paginationLinks.previous || paginationLinks.next)) {
-                panel.appendChild(sectionTitle("Page navigation"));
-                var pageRow = document.createElement("div");
-                pageRow.style.cssText = "display:flex;gap:10px;flex-wrap:wrap";
-                if (paginationLinks.previous) pageRow.appendChild(makeLink(paginationLinks.previous,"display:inline-flex;align-items:center;min-height:42px;padding:0 14px;border-radius:9px;background:#282d37;color:#f3f6fc!important;text-decoration:underline!important;font-weight:700;cursor:pointer;pointer-events:auto"));
-                if (paginationLinks.next) pageRow.appendChild(makeLink(paginationLinks.next,"display:inline-flex;align-items:center;min-height:42px;padding:0 14px;border-radius:9px;background:#282d37;color:#f3f6fc!important;text-decoration:underline!important;font-weight:700;cursor:pointer;pointer-events:auto"));
-                panel.appendChild(pageRow);
-            }
-
-            if (!isWebHdCategory) {
             panel.appendChild(sectionTitle("Magnet / .torrent links"));
             var torrentList = document.createElement("div");
             torrentList.style.cssText = "display:flex;flex-direction:column;gap:8px";
@@ -2545,6 +2534,7 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
             if (!torrentLinks.length) torrentList.textContent = "No direct magnet or .torrent link on this page.";
             panel.appendChild(torrentList);
 
+            if (!isQualityContent) {
             panel.appendChild(sectionTitle("Video / download links"));
             var videoList = document.createElement("div");
             videoList.style.cssText = "display:flex;flex-direction:column;gap:8px";
