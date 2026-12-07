@@ -21,6 +21,9 @@ import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.media3.common.C
+import androidx.media3.datasource.DataSpec
+import org.drinkless.tdlib.TdApi
 import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
@@ -37,7 +40,7 @@ import kotlin.math.roundToInt
 class TorrentVlcPlayerActivity : Activity() {
     private var libVlc: LibVLC? = null
     private var player: MediaPlayer? = null
-    private var streamServer: TorrentVlcStreamServer? = null
+    private var streamServer: NanoHTTPD? = null
     private val ui = Handler(Looper.getMainLooper())
     private var dragging = false
     private var passthrough = false
@@ -369,19 +372,34 @@ class TorrentVlcPlayerActivity : Activity() {
             controls.visibility = View.VISIBLE
         }
 
-        val currentTorrent = TorrentVlcSession.torrent
-        val videoFile = TorrentVlcSession.videoFile
-        if (currentTorrent == null || videoFile == null || !videoFile.isFile) {
-            status.visibility = View.VISIBLE
-            status.text = "Torrent player session is unavailable. Open the magnet link again."
-            return
-        }
         try {
-            val currentSize = TorrentVlcSession.size.takeIf { it > 0L } ?: videoFile.length()
-            val localServer = TorrentVlcStreamServer(currentTorrent, videoFile, currentSize)
-            localServer.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
-            streamServer = localServer
-            val url = "http://127.0.0.1:" + localServer.listeningPort + "/video"
+            val currentTorrent = TorrentVlcSession.torrent
+            val videoFile = TorrentVlcSession.videoFile
+            val localTelegramFile = TorrentVlcSession.localFile
+            val telegramFileId = TorrentVlcSession.telegramFileId
+            val telegramFetch = TorrentVlcSession.telegramFetch
+            val currentSize = TorrentVlcSession.size
+            val url = when {
+                currentTorrent != null && videoFile?.isFile == true -> {
+                    val size = currentSize.takeIf { it > 0L } ?: videoFile.length()
+                    val server = TorrentVlcStreamServer(currentTorrent, videoFile, size)
+                    server.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
+                    streamServer = server
+                    "http://127.0.0.1:${server.listeningPort}/video"
+                }
+                localTelegramFile?.isFile == true -> Uri.fromFile(localTelegramFile).toString()
+                telegramFileId != null && telegramFetch != null && currentSize > 0L -> {
+                    val server = TelegramVlcStreamServer(telegramFetch, telegramFileId, currentSize)
+                    server.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
+                    streamServer = server
+                    "http://127.0.0.1:${server.listeningPort}/video"
+                }
+                else -> {
+                    status.visibility = View.VISIBLE
+                    status.text = "Telegram video data is unavailable. Reopen the video and try again."
+                    return
+                }
+            }
             status.visibility = View.GONE
             streamUrl = url
             createVideoPlayer(url)
@@ -504,11 +522,15 @@ class TorrentVlcPlayerActivity : Activity() {
 internal object TorrentVlcSession {
     @Volatile var torrent: Torrent? = null
     @Volatile var videoFile: File? = null
+    @Volatile var localFile: File? = null
+    @Volatile var telegramFileId: Int? = null
+    @Volatile var telegramFetch: ((TdApi.Function<*>) -> TdApi.Object?)? = null
     @Volatile var size: Long = 0L
     @Volatile var title: String = ""
     @Volatile var stopTorrent: (() -> Unit)? = null
 
     fun open(source: Torrent, file: File, fileSize: Long, videoTitle: String, onStop: () -> Unit) {
+        clearFields()
         torrent = source
         videoFile = file
         size = fileSize
@@ -516,13 +538,29 @@ internal object TorrentVlcSession {
         stopTorrent = onStop
     }
 
-    fun stopAndClear() {
-        val callback = stopTorrent
+    fun openTelegram(fileId: Int, fileSize: Long, videoTitle: String, downloadedFile: File?, fetch: (TdApi.Function<*>) -> TdApi.Object?) {
+        clearFields()
+        telegramFileId = fileId
+        localFile = downloadedFile
+        size = fileSize
+        title = videoTitle
+        telegramFetch = fetch
+    }
+
+    private fun clearFields() {
         torrent = null
         videoFile = null
+        localFile = null
+        telegramFileId = null
+        telegramFetch = null
         size = 0L
         title = ""
         stopTorrent = null
+    }
+
+    fun stopAndClear() {
+        val callback = stopTorrent
+        clearFields()
         runCatching { callback?.invoke() }
     }
 }
@@ -574,6 +612,56 @@ private class TorrentVlcStreamServer(
         if (!rangeHeader.isNullOrBlank()) response.addHeader("Content-Range", "bytes " + start + "-" + end + "/" + contentSize)
         return response
     }
+}
+
+private class TelegramVlcStreamServer(private val fetch: (TdApi.Function<*>) -> TdApi.Object?, private val fileId: Int, fileSize: Long) : NanoHTTPD("127.0.0.1", 0) {
+    private val contentSize = fileSize
+    override fun serve(session: IHTTPSession): Response {
+        if (contentSize <= 0L) return newFixedLengthResponse(Response.Status.INTERNAL_ERROR, "text/plain", "Telegram file size is not ready")
+        val rangeHeader = session.headers["range"]
+        var start = 0L
+        var end = contentSize - 1L
+        if (!rangeHeader.isNullOrBlank()) {
+            if (!rangeHeader.startsWith("bytes=")) return newFixedLengthResponse(Response.Status.RANGE_NOT_SATISFIABLE, "text/plain", "")
+            val parts = rangeHeader.removePrefix("bytes=").split("-", limit = 2)
+            val left = parts.getOrNull(0).orEmpty().trim()
+            val right = parts.getOrNull(1).orEmpty().trim()
+            if (left.isBlank()) start = (contentSize - (right.toLongOrNull()?.coerceAtLeast(0L) ?: 0L)).coerceAtLeast(0L)
+            else { start = left.toLongOrNull() ?: 0L; end = right.toLongOrNull() ?: end }
+        }
+        if (start >= contentSize || end < start) {
+            val response = newFixedLengthResponse(Response.Status.RANGE_NOT_SATISFIABLE, "text/plain", "")
+            response.addHeader("Content-Range", "bytes */" + contentSize)
+            return response
+        }
+        end = end.coerceAtMost(contentSize - 1L)
+        val length = end - start + 1L
+        val status = if (rangeHeader.isNullOrBlank()) Response.Status.OK else Response.Status.PARTIAL_CONTENT
+        val response = newFixedLengthResponse(status, "application/octet-stream", TelegramVlcInputStream(fetch, fileId, contentSize, start, length), length)
+        response.addHeader("Accept-Ranges", "bytes")
+        if (!rangeHeader.isNullOrBlank()) response.addHeader("Content-Range", "bytes " + start + "-" + end + "/" + contentSize)
+        return response
+    }
+}
+
+private class TelegramVlcInputStream(fetch: (TdApi.Function<*>) -> TdApi.Object?, fileId: Int, fileSize: Long, start: Long, length: Long) : InputStream() {
+    private val source = TdFileDataSource(fetch, fileId, fileSize)
+    private var remaining = length
+    init {
+        val spec = DataSpec.Builder().setUri(Uri.parse("https://telegram-vlc.local/video")).setPosition(start).setLength(length).build()
+        remaining = minOf(remaining, source.open(spec))
+    }
+    override fun read(): Int { val one = ByteArray(1); return if (read(one, 0, 1) <= 0) -1 else one[0].toInt() and 0xFF }
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (length == 0) return 0
+        if (remaining <= 0L) return -1
+        val count = source.read(buffer, offset, minOf(length.toLong(), remaining).toInt())
+        if (count == C.RESULT_END_OF_INPUT) return -1
+        if (count <= 0) throw IOException("Telegram returned no video bytes")
+        remaining -= count.toLong()
+        return count
+    }
+    override fun close() { source.close() }
 }
 
 private class TorrentPieceInputStream(
