@@ -2477,20 +2477,21 @@ private const val DVDPLAY_BRANDING_HOOK = """
     window.__kteleDvdplayBranding = true;
     var logoUrl = "file:///android_res/drawable/k_universe_emblem.png";
     var css = [
-        ':root{color-scheme:light;--ku-bg:#f4efff;--ku-purple:#55258d;--ku-violet:#8b43cf;--ku-gold:#efb94c;--ku-text:#241533}',
-        'html,body{background-color:#f4efff!important;color:#241533!important}',
-        'body{background-image:radial-gradient(ellipse at 12% 0%,rgba(194,155,255,.28),transparent 44%),radial-gradient(ellipse at 92% 12%,rgba(255,214,142,.2),transparent 38%),linear-gradient(160deg,#fbf8ff,#eee6fb 62%,#f8f0ff)!important}',
-        'header,.site-header,.navbar,nav{background:linear-gradient(100deg,#351253,#63308e)!important;color:#fff!important;border-bottom:3px solid #efb94c!important;box-shadow:0 7px 22px rgba(45,17,72,.22)!important}',
-        'footer,.site-footer,[class*="footer"]{background:linear-gradient(100deg,#351253,#63308e)!important;color:#fff!important;border-top:3px solid #efb94c!important}',
-        'main,.main,.content,.page,.container,#main{background-color:transparent!important;color:#241533!important}',
-        'h1,h2,h3,h4{color:#48216e!important}',
-        'a{color:#63349b!important}',
-        '[class*="card"],[class*="movie"],[class*="item"],article,.download-box,.details-box{background:linear-gradient(145deg,#fffaff,#f1e9fb)!important;color:#241533!important;border:1px solid rgba(104,53,153,.22)!important;border-radius:16px!important;box-shadow:0 10px 28px rgba(53,18,83,.12)!important}',
-        '.breadcrumb,[class*="breadcrumb"]{background:#f1e8fb!important;color:#48216e!important;border:1px solid rgba(104,53,153,.24)!important;border-radius:12px!important}',
-        '.hero,.banner,[class*="collection"],[class*="banner"]{background:linear-gradient(110deg,#fff8e9,#eee1ff)!important;color:#48216e!important;border-color:#c29be9!important;border-radius:18px!important}',
-        'button,.btn,a.btn,input[type="button"],input[type="submit"],[class*="button"]{background:linear-gradient(105deg,#63349b,#a44bc0)!important;color:#fff!important;border:0!important;border-radius:13px!important;box-shadow:0 5px 16px rgba(99,52,155,.22)!important}',
+        ':root{color-scheme:dark;--ku-bg:#080b16;--ku-panel:#121a2a;--ku-purple:#351253;--ku-violet:#8051bd;--ku-cyan:#38d7e9;--ku-gold:#efb94c;--ku-text:#f2f5ff}',
+        'html,body{background-color:#080b16!important;color:#f2f5ff!important}',
+        'body{background-image:radial-gradient(ellipse at 12% 0%,rgba(80,48,126,.22),transparent 44%),radial-gradient(ellipse at 92% 12%,rgba(22,115,136,.15),transparent 38%),linear-gradient(160deg,#080b16,#101727 62%,#0b1020)!important}',
+        'body,body p,body li,body span,body div,body small,body label,body section{color:#edf3ff!important}',
+        'header,.header,.site-header,.navbar,.topbar,.top-bar,#header,[class*="header"],nav{background:linear-gradient(100deg,#24103b,#351a55)!important;color:#fff!important;border-bottom:2px solid #efb94c!important;box-shadow:0 7px 22px rgba(0,0,0,.35)!important}',
+        'footer,.footer,.site-footer,[class*="footer"]{background:linear-gradient(100deg,#24103b,#351a55)!important;color:#fff!important;border-top:2px solid #efb94c!important}',
+        'main,.main,.content,.page,.container,#main{background-color:transparent!important;color:#edf3ff!important}',
+        'h1,h2,h3,h4{color:#ffffff!important}',
+        'a{color:#62e2f0!important}',
+        '[class*="card"],[class*="movie"],[class*="item"],article,.download-box,.details-box{background:linear-gradient(145deg,#172238,#101827)!important;color:#edf3ff!important;border:1px solid rgba(91,205,225,.28)!important;border-radius:16px!important;box-shadow:0 10px 28px rgba(0,0,0,.32)!important}',
+        '.breadcrumb,[class*="breadcrumb"]{background:#121b2c!important;color:#eaf1ff!important;border:1px solid rgba(91,205,225,.3)!important;border-radius:12px!important}',
+        '.hero,.banner,[class*="collection"],[class*="banner"]{background:linear-gradient(110deg,#14263a,#211739)!important;color:#fff!important;border-color:#8051bd!important;border-radius:18px!important}',
+        'button,.btn,a.btn,input[type="button"],input[type="submit"],[class*="button"]{background:linear-gradient(105deg,#19bcd2,#7851d5)!important;color:#fff!important;border:1px solid rgba(255,255,255,.18)!important;border-radius:13px!important;box-shadow:0 5px 16px rgba(55,190,215,.2)!important}',
         'img[data-k-universe-rebrand="true"]{height:34px!important;max-width:124px!important;object-fit:contain!important;vertical-align:middle!important}',
-        '::selection{background:#efb94c;color:#241533}'
+        '::selection{background:#efb94c;color:#10121a}'
     ].join(String.fromCharCode(10));
     var style = document.getElementById("ktele-kuniverse-theme");
     if (!style) { style = document.createElement("style"); style.id = "ktele-kuniverse-theme"; (document.head || document.documentElement).appendChild(style); }
@@ -2498,8 +2499,7 @@ private const val DVDPLAY_BRANDING_HOOK = """
     function brandPattern(global) { return new RegExp("DVD[ ._-]*Play(?:[ ._-]*(?:Support|Expert))?", global ? "ig" : "i"); }
     function logoNode() {
         var img = document.createElement("img"); img.src = logoUrl; img.alt = "K Universe"; img.title = "K Universe";
-        img.setAttribute("data-k-universe-rebrand", "true");
-        img.style.cssText = "display:inline-block;height:34px;max-width:124px;object-fit:contain;vertical-align:middle";
+        img.setAttribute("data-k-universe-rebrand", "true"); img.style.cssText = "display:inline-block;height:34px;max-width:124px;object-fit:contain;vertical-align:middle";
         return img;
     }
     function replaceText(node) {
@@ -2543,8 +2543,7 @@ private const val DVDPLAY_BRANDING_HOOK = """
             ["src","alt","title","aria-label"].forEach(function(attr) {
                 var value = el.getAttribute(attr);
                 if (value && brandPattern(false).test(value)) {
-                    if (el.tagName === "IMG" && attr === "src") el.setAttribute(attr, logoUrl);
-                    else el.setAttribute(attr, "K Universe");
+                    if (el.tagName === "IMG" && attr === "src") el.setAttribute(attr, logoUrl); else el.setAttribute(attr, "K Universe");
                 }
             });
         });
@@ -8834,11 +8833,16 @@ class MainActivity : ComponentActivity() {
                     val density = viewContext.resources.displayMetrics.density
                     fun dp(value: Int) = (value * density).toInt()
                     val toolbarHeight = dp(64)
+                    val statusBarInset = runCatching {
+                        val id = viewContext.resources.getIdentifier("status_bar_height", "dimen", "android")
+                        if (id > 0) viewContext.resources.getDimensionPixelSize(id) else 0
+                    }.getOrDefault(0)
+                    val toolbarTotalHeight = toolbarHeight + statusBarInset
                     val container = android.widget.FrameLayout(viewContext)
                     val toolbar = android.widget.LinearLayout(viewContext).apply {
                         orientation = android.widget.LinearLayout.HORIZONTAL
                         gravity = android.view.Gravity.CENTER_VERTICAL
-                        setPadding(dp(8), 0, dp(4), 0)
+                        setPadding(dp(8), statusBarInset, dp(4), 0)
                         setBackgroundColor(android.graphics.Color.parseColor("#351253"))
                         elevation = dp(6).toFloat()
                     }
@@ -8850,7 +8854,7 @@ class MainActivity : ComponentActivity() {
                     val titleView = android.widget.TextView(viewContext).apply {
                         text = "K Universe"
                         setTextColor(android.graphics.Color.WHITE)
-                        textSize = 13f
+                        textSize = 14f
                         typeface = android.graphics.Typeface.DEFAULT_BOLD
                         setPadding(dp(4), 0, dp(4), 0)
                     }
@@ -8860,7 +8864,7 @@ class MainActivity : ComponentActivity() {
                         val actionView = android.widget.TextView(viewContext).apply {
                             text = label
                             setTextColor(android.graphics.Color.WHITE)
-                            textSize = 12f
+                            textSize = 14f
                             gravity = android.view.Gravity.CENTER
                             isClickable = true
                             isFocusable = true
@@ -8884,12 +8888,13 @@ class MainActivity : ComponentActivity() {
                         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                         settings.allowContentAccess = true
                         settings.allowFileAccess = true
-                        setPadding(0, toolbarHeight, 0, 0)
+                        setPadding(0, toolbarTotalHeight, 0, 0)
+                        val webViewForUi = this
                         clipToPadding = true
                         addJavascriptInterface(object {
                             @JavascriptInterface
                             fun setMediaPlaying(playing: Boolean) {
-                                runOnUiThread { toolbar.visibility = if (playing) android.view.View.GONE else android.view.View.VISIBLE }
+                                runOnUiThread { toolbar.visibility = if (playing) android.view.View.GONE else android.view.View.VISIBLE; webViewForUi.setPadding(0, if (playing) 0 else toolbarTotalHeight, 0, 0) }
                             }
                         }, "KTeleBrowserUi")
                         settings.cacheMode = WebSettings.LOAD_DEFAULT
@@ -8979,7 +8984,7 @@ class MainActivity : ComponentActivity() {
                             }
 
                             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-                                runOnUiThread { toolbar.visibility = android.view.View.VISIBLE }
+                                runOnUiThread { toolbar.visibility = android.view.View.VISIBLE; view.setPadding(0, toolbarTotalHeight, 0, 0) }
                                 currentPageUrl = url
                                 pageLoading = true
                                 if (isTamilMvPage(url)) mediaOnlySiteKind = "tamil"
@@ -9162,7 +9167,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     container.addView(webView, android.widget.FrameLayout.LayoutParams(android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.widget.FrameLayout.LayoutParams.MATCH_PARENT))
-                    container.addView(toolbar, android.widget.FrameLayout.LayoutParams(android.widget.FrameLayout.LayoutParams.MATCH_PARENT, toolbarHeight, android.view.Gravity.TOP))
+                    container.addView(toolbar, android.widget.FrameLayout.LayoutParams(android.widget.FrameLayout.LayoutParams.MATCH_PARENT, toolbarTotalHeight, android.view.Gravity.TOP))
                     webView.loadUrl(browserStartUrl)
                     browserView = webView
                     container
