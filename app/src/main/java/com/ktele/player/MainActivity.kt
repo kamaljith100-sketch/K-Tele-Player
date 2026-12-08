@@ -6,6 +6,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
+import android.media.AudioManager
 import android.widget.Toast
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -37,10 +38,13 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -63,6 +67,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -99,6 +104,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
@@ -121,6 +127,8 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSource
@@ -1961,12 +1969,13 @@ private const val VIDEO_MIN_BUFFER_MS = 20_000
 private const val VIDEO_MAX_BUFFER_MS = 40_000
 private const val VIDEO_START_BUFFER_MS = 1_000
 private const val VIDEO_REBUFFER_BUFFER_MS = 2_500
-private const val TORRENT_MIN_BUFFER_MS = 30_000
-private const val TORRENT_MAX_BUFFER_MS = 60_000
-private const val TORRENT_START_BUFFER_MS = 1_500
-private const val TORRENT_REBUFFER_BUFFER_MS = 5_000
+private const val TORRENT_MIN_BUFFER_MS = 60_000
+private const val TORRENT_MAX_BUFFER_MS = 120_000
+private const val TORRENT_START_BUFFER_MS = 12_000
+private const val TORRENT_REBUFFER_BUFFER_MS = 25_000
+private const val TORRENT_STALLED_SOURCE_HINT_MS = 8_000L
 private const val FALLBACK_START_COUNTDOWN_SECONDS = 3L
-private const val TORRENT_PREPARE_BYTES = 2L * 1024L * 1024L
+private const val TORRENT_PREPARE_BYTES = 4L * 1024L * 1024L
 
 // Use a small first range for quick startup, then larger ranges for throughput.
 private const val TELEGRAM_STREAM_INITIAL_CHUNK_BYTES = 256L * 1024L
@@ -2172,11 +2181,16 @@ class TorrentDataSource(
     }
 
     private fun waitForPiece(pieceOffset: Long): Boolean {
+        var lastPriorityUpdateMs = 0L
         while (!torrent.hasBytes(pieceOffset)) {
-            // Keep the download window following the player as it reads forward.
-            torrent.setInterestedBytes(pieceOffset)
+            val nowMs = SystemClock.elapsedRealtime()
+            if (lastPriorityUpdateMs == 0L || nowMs - lastPriorityUpdateMs >= 1_000L) {
+                // Refresh the target piece periodically instead of calling into the torrent engine every 50 ms.
+                torrent.setInterestedBytes(pieceOffset)
+                lastPriorityUpdateMs = nowMs
+            }
             try {
-                Thread.sleep(50L)
+                Thread.sleep(100L)
             } catch (e: InterruptedException) {
                 Thread.currentThread().interrupt()
                 return false
@@ -2231,21 +2245,613 @@ private const val TORRENT_LINK_HOOK = """
 (function() {
     if (window.__kteleTorrentHook) return;
     window.__kteleTorrentHook = true;
-    document.addEventListener('click', function(event) {
-        var node = event.target.closest && event.target.closest('a,button,[data-href],[data-url]');
+
+    function extractTorrentUrl(value) {
+        if (!value) return "";
+        var text = String(value).replace(/&amp;/gi, "&").replace(/&#x26;/gi, "&").replace(/&#38;/gi, "&");
+        var magnet = text.match(/magnet:\?[^"'\x60<>\s)]+/i);
+        if (magnet) return magnet[0];
+        var intent = text.match(/intent:\/\/[^"'\x60<>\s)]+/i);
+        if (intent) return intent[0];
+        var torrent = text.match(/(?:https?:\/\/|\/)[^"'\x60<>\s)]+?\.torrent(?:\?[^"'\x60<>\s)]*)?/i);
+        if (torrent) return torrent[0];
+        var trimmed = text.trim();
+        if (/^magnet:/i.test(trimmed) || /\.torrent(?:[?#]|$)/i.test(trimmed) || /^intent:\/\//i.test(trimmed)) return trimmed;
+        if (/%(?:3a|2f)/i.test(trimmed)) {
+            try {
+                var decoded = decodeURIComponent(trimmed);
+                var decodedMagnet = decoded.match(/magnet:\?[^"'\x60<>\s)]+/i);
+                if (decodedMagnet) return decodedMagnet[0];
+                var decodedTorrent = decoded.match(/(?:https?:\/\/|\/)[^"'\x60<>\s)]+?\.torrent(?:\?[^"'\x60<>\s)]*)?/i);
+                if (decodedTorrent) return decodedTorrent[0];
+            } catch (error) {}
+        }
+        return "";
+    }
+
+    function linkFromNode(node) {
+        var names = ["href", "data-href", "data-url", "data-link", "data-magnet", "data-torrent", "onclick"];
+        for (var i = 0; i < names.length; i++) {
+            var link = extractTorrentUrl(node.getAttribute(names[i]));
+            if (link) return link;
+        }
+        return "";
+    }
+
+    document.addEventListener("click", function(event) {
+        var node = event.target.closest && event.target.closest("a,button,[role=button],[data-href],[data-url],[data-link],[data-magnet],[data-torrent],[onclick]");
         if (!node) return;
-        var rawLink = node.getAttribute('href') || node.getAttribute('data-href') || node.getAttribute('data-url') || '';
-        var link = rawLink.toLowerCase().indexOf('magnet:') === 0 ? rawLink : (node.href || rawLink);
-        var lowerLink = link.toLowerCase();
-        if (link && (lowerLink.indexOf('magnet:') === 0 || lowerLink.indexOf('.torrent') >= 0 || lowerLink.indexOf('intent://') === 0)) {
-            event.preventDefault();
-            event.stopPropagation();
-            if (window.KTeleTorrent) window.KTeleTorrent.openTorrent(link);
+        var link = linkFromNode(node);
+        if (!link) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (window.KTeleTorrent) {
+            if (typeof window.KTeleTorrent.playTorrent === "function") window.KTeleTorrent.playTorrent(link);
+            else if (typeof window.KTeleTorrent.openTorrent === "function") window.KTeleTorrent.openTorrent(link);
         }
     }, true);
 })();
 """
+private const val LANGUAGE_CATEGORY_MENU_HOOK = """
+(function() {
+    function candidateUrl(value) {
+        if (!value) return "";
+        var raw = String(value).replace(/&amp;/gi, "&").replace(/&#x26;/gi, "&").replace(/&#38;/gi, "&").trim();
+        if (!raw || raw === "#" || /^javascript:/i.test(raw)) return "";
+        var assigned = raw.match(/(?:window\.)?location(?:\.href)?\s*=\s*["']([^"']+)/i) || raw.match(/(?:window\.)?open\(\s*["']([^"']+)/i);
+        if (assigned) raw = assigned[1];
+        if (/^magnet:/i.test(raw)) return raw;
+        var embedded = raw.match(/https?:\/\/[^"'\x60<>\s)]+|(?:^|[=(["'])\/[^"'\x60<>\s)]+/i);
+        if (embedded && !/^(?:javascript:|#)/i.test(embedded[0])) raw = embedded[0].replace(/^[=(["']/, "");
+        try { return new URL(raw, window.location.href).href; } catch (error) { return ""; }
+    }
 
+    function directTorrentUrl(value) {
+        if (!value) return "";
+        var raw = String(value).replace(/&amp;/gi, "&").replace(/&#x26;/gi, "&").replace(/&#38;/gi, "&");
+        var magnet = raw.match(/magnet:\?[^"'\x60<>\s)]+/i);
+        if (magnet) return magnet[0];
+        var torrent = raw.match(/(?:https?:\/\/|\/)[^"'\x60<>\s)]+?\.torrent(?:[?#][^"'\x60<>\s)]*)?/i);
+        if (torrent) return torrent[0];
+        var target = candidateUrl(raw);
+        return /\.torrent(?:[?#]|$)/i.test(target) ? target : "";
+    }
+
+    function navigableFromNode(node) {
+        var values = [node.getAttribute("href"),node.getAttribute("data-href"),node.getAttribute("data-url"),node.getAttribute("data-link"),node.getAttribute("data-download-url"),node.getAttribute("onclick")];
+        for (var i = 0; i < values.length; i++) {
+            var target = candidateUrl(values[i]);
+            if (target) return target;
+        }
+        return "";
+    }
+
+    function makeLink(item, css) {
+        var link = document.createElement("a");
+        link.href = item.href || "#";
+        link.target = "_self";
+        link.textContent = item.label;
+        link.style.cssText = css;
+        link.addEventListener("click", function(event) {
+            var torrentHref = directTorrentUrl(item.href || "");
+            if (torrentHref) {
+                event.preventDefault();
+                event.stopPropagation();
+                if (window.KTeleTorrent && typeof window.KTeleTorrent.playTorrent === "function") {
+                    window.KTeleTorrent.playTorrent(torrentHref);
+                } else {
+                    window.location.href = torrentHref;
+                }
+                return;
+            }
+            if (item.href) {
+                event.preventDefault();
+                event.stopPropagation();
+                window.location.assign(item.href);
+                return;
+            }
+            event.preventDefault();
+            if (item.source && typeof item.source.click === "function") {
+                var oldTarget = item.source.getAttribute("target");
+                item.source.setAttribute("target", "_self");
+                item.source.click();
+                if (oldTarget) item.source.setAttribute("target", oldTarget); else item.source.removeAttribute("target");
+            }
+        });
+        return link;
+    }
+
+    function renderFocusedMedia() {
+        if (!document.body) return;
+        var groups = [
+            { label: "Telugu", aliases: ["telugu", "latest telugu movies"] },
+            { label: "Tamil", aliases: ["tamil", "latest tamil movies"] },
+            { label: "Malayalam", aliases: ["malayalam", "latest malayalam movies"] },
+            { label: "Hindi", aliases: ["hindi", "latest hindi movies", "bollywood"] },
+            { label: "Kannada", aliases: ["kannada", "latest kannada movies"] },
+            { label: "English", aliases: ["english", "latest english movies", "hollywood"] },
+            { label: "Bengali", aliases: ["bengali", "bangla", "latest bengali movies"] },
+            { label: "Punjabi", aliases: ["punjabi", "latest punjabi movies"] },
+            { label: "Marathi", aliases: ["marathi", "latest marathi movies"] },
+            { label: "Gujarati", aliases: ["gujarati", "latest gujarati movies"] },
+            { label: "Bhojpuri", aliases: ["bhojpuri", "latest bhojpuri movies"] },
+            { label: "Urdu", aliases: ["urdu", "latest urdu movies"] },
+            { label: "Odia", aliases: ["odia", "oriya", "latest odia movies"] },
+            { label: "Assamese", aliases: ["assamese", "latest assamese movies"] },
+            { label: "Korean", aliases: ["korean", "latest korean movies"] },
+            { label: "Japanese", aliases: ["japanese", "latest japanese movies"] },
+            { label: "Chinese", aliases: ["chinese", "latest chinese movies"] }
+        ];
+        var anchors = Array.from(document.querySelectorAll("a[href],a[data-href],a[data-url],a[data-link]"));
+        var qualityCategory = anchors.find(function(anchor) {
+            var label = (anchor.innerText || anchor.textContent || "").replace(/\s+/g, " ").trim();
+            return /web[\s./-]*hd|itunes[\s./-]*hd|blu[\s./-]*ray|bluray/i.test(label);
+        });
+        var categoryPageText = window.location.href + " " + (document.title || "");
+        var pagePath = (window.location.pathname || "/").replace(/\/+$/, "") || "/";
+        var isTamilMvForumsHome = /(^|\.)1tamilmv\.fr$/i.test(window.location.hostname || "") && /\/index\.php$/i.test(pagePath) && /\/forums\/?$/i.test(window.location.search || "");
+        var isMovieRulzPage = /movierulz/i.test(window.location.hostname || "");
+        var isMovieRulzHome = isMovieRulzPage && (pagePath === "/" || (/\/index\.(?:php|html?)$/i.test(pagePath) && !window.location.search));
+        var isMovieRulzListingPage = isMovieRulzPage && !/\.html?$/i.test(pagePath);
+        var isHomePage = isTamilMvForumsHome || pagePath === "/" || (/\/index\.(?:php|html?)$/i.test(pagePath) && !window.location.search);
+        var isQualityContent = /web[\s./-]*hd|itunes[\s./-]*hd|blu[\s./-]*ray|bluray/i.test(categoryPageText);
+        var isWebHdCategory = /web[\s./-]*hd/i.test(categoryPageText) && /itunes[\s./-]*hd/i.test(categoryPageText) && /blu[\s./-]*ray|bluray/i.test(categoryPageText);
+        var languagePageText = (window.location.href + " " + (document.title || "") + " " + ((document.querySelector(".ipsBreadcrumb,[aria-label*=breadcrumb],.breadcrumb") || {}).innerText || "")).replace(/[-_]/g, " ");
+        var isLanguageLandingPage = !isTamilMvForumsHome && !isQualityContent && /\b(?:telugu|tamil|malayalam|hindi|kannada|english|bengali|punjabi|marathi|gujarati|bhojpuri|urdu|odia|assamese|korean|japanese|chinese)\s+language\b/i.test(languagePageText);
+        var languages = [];
+        if (isMovieRulzPage) {
+            var seenLanguageLabels = Object.create(null);
+            anchors.forEach(function(anchor) {
+                var label = (anchor.innerText || anchor.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
+                var group = groups.find(function(candidate) { return candidate.aliases.indexOf(label) >= 0; });
+                if (!group || seenLanguageLabels[group.label]) return;
+                var href = navigableFromNode(anchor);
+                if (!href) return;
+                seenLanguageLabels[group.label] = true;
+                languages.push({label:group.label,href:href,source:anchor});
+            });
+        } else {
+            groups.forEach(function(group) {
+                var match = anchors.find(function(anchor) {
+                    var label = (anchor.innerText || anchor.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
+                    return group.aliases.indexOf(label) >= 0;
+                });
+                if (match) languages.push({ label: group.label, href: navigableFromNode(match), source: match });
+            });
+        }
+        if (isTamilMvForumsHome) {
+            var forumRoot = "https://www.1tamilmv.fr/index.php?/forums/forum/";
+            languages = [
+                {label:"Tamil",href:forumRoot+"11-web-hd-itunes-hd-bluray/"},
+                {label:"Telugu",href:forumRoot+"24-web-hd-itunes-hd-bluray/"},
+                {label:"Hindi",href:forumRoot+"58-web-hd-itunes-hd-bluray/"},
+                {label:"Malayalam",href:forumRoot+"36-web-hd-itunes-hd-bluray/"},
+                {label:"Kannada",href:forumRoot+"69-web-hd-itunes-hd-bluray/"},
+                {label:"English",href:forumRoot+"49-web-hd-itunes-hd-bluray/"}
+            ];
+        }
+
+        function usableTitle(value) {
+            var text = String(value || "").replace(/\s+/g, " ").trim();
+            if (text.length < 2 || text.length > 180) return "";
+            if (/^(poster|movie poster|watch|watch online|play|magnet|share|open video link|video title|poster photos|web-hd|languages in this category)$/i.test(text)) return "";
+            return text;
+        }
+        var pageTitle = "";
+        var pageTitleNodes = [document.querySelector("h1"), document.querySelector('meta[property="og:title"]'), document.querySelector('meta[name="twitter:title"]')];
+        for (var pageTitleIndex = 0; pageTitleIndex < pageTitleNodes.length && !pageTitle; pageTitleIndex++) {
+            var titleNode = pageTitleNodes[pageTitleIndex];
+            pageTitle = usableTitle(titleNode ? (titleNode.content || titleNode.innerText || titleNode.textContent) : "");
+        }
+        if (!pageTitle) pageTitle = usableTitle(document.title || "");
+        function titleForImage(image, sourceAnchor) {
+            var imageTitle = usableTitle(image.alt) || usableTitle(image.title);
+            if (imageTitle) return imageTitle;
+            var anchorTitle = usableTitle(sourceAnchor && (sourceAnchor.innerText || sourceAnchor.textContent));
+            if (anchorTitle) return anchorTitle;
+            var node = image.parentElement;
+            for (var depth = 0; node && depth < 6; depth++, node = node.parentElement) {
+                var heading = node.querySelector("h1,h2,h3,h4,[class*='title'],[class*='Title']");
+                var headingTitle = usableTitle(heading && (heading.innerText || heading.textContent));
+                if (headingTitle) return headingTitle;
+                var lines = String(node.innerText || "").split(/\n+/);
+                for (var lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+                    var lineTitle = usableTitle(lines[lineIndex]);
+                    if (lineTitle) return lineTitle;
+                }
+            }
+            return pageTitle || "Video";
+        }
+
+        var posters = [];
+        var seenImages = Object.create(null);
+        Array.from(document.querySelectorAll("img")).forEach(function(image) {
+            var src = image.currentSrc || image.src || image.getAttribute("data-src") || image.getAttribute("data-original") || image.getAttribute("data-lazy-src") || "";
+            if (!src || seenImages[src]) return;
+            var details = (src + " " + (image.alt || "") + " " + (image.title || "") + " " + String(image.className || "") + " " + String(image.parentElement && image.parentElement.className || "")).toLowerCase();
+            if (/avatar|profile|user-photo|logo|favicon|sprite|icon|banner/.test(details)) return;
+            var width = image.naturalWidth || image.width || parseInt(image.getAttribute("width") || "0", 10);
+            var height = image.naturalHeight || image.height || parseInt(image.getAttribute("height") || "0", 10);
+            var portrait = width > 0 && height > 0 && height / width > 1.05;
+            var posterSignal = /poster|cover|movie|film|backdrop|release|thumbnail|thumb|card/.test(details);
+            var sourceAnchor = image.closest("a[href],a[data-href],a[data-url],a[data-link]");
+            var target = sourceAnchor ? navigableFromNode(sourceAnchor) : "";
+            var linkedMovie = !!target && (/movie|film|watch|detail|topic|release|view/i.test(target) || /\.html?(?:[?#]|$)/i.test(target));
+            if ((width > 0 && width < 80) || (height > 0 && height < 80)) return;
+            if (!posterSignal && !linkedMovie && !portrait) return;
+            seenImages[src] = true;
+            posters.push({src:src,label:titleForImage(image,sourceAnchor),href:target,source:sourceAnchor});
+        });
+        posters = posters.slice(0, 30);
+        var moviePosterItems = isMovieRulzHome ? posters.filter(function(item) {
+            if (!item.href) return false;
+            try { return new URL(item.href).origin === window.location.origin && /\.html?(?:[?#]|$)/i.test(item.href); } catch (error) { return false; }
+        }).slice(0, 12).map(function(item) { return {href:item.href,label:item.label,source:item.source}; }) : [];
+
+        var topicCache = window.__kteleTopicLinksCache || (window.__kteleTopicLinksCache = Object.create(null));
+        var topicPending = window.__kteleTopicLinksPending || (window.__kteleTopicLinksPending = Object.create(null));
+        var topicItems = [];
+        if (isWebHdCategory) {
+            var seenTopics = Object.create(null);
+            anchors.forEach(function(anchor) {
+                var label = (anchor.innerText || anchor.textContent || "").replace(/\s+/g, " ").trim();
+                var target = navigableFromNode(anchor);
+                if (!target || label.length < 12 || /sort by|next page|previous page|web-hd|itunes-hd|blu.?ray|language|magnet|watch online|share/i.test(label)) return;
+                if (!/\b(?:19|20)\d{2}\b/.test(label) && !/\/topic\//i.test(target)) return;
+                try { if (new URL(target).origin !== window.location.origin) return; } catch (error) { return; }
+                if (seenTopics[target]) return;
+                seenTopics[target] = true;
+                topicItems.push({href:target,label:label,source:anchor});
+            });
+            topicItems = topicItems.slice(0, 20);
+        }
+
+        var torrentLinks = [];
+        var videoLinks = [];
+        var seen = Object.create(null);
+        var candidates = Array.from(document.querySelectorAll("a,button,[role=button],[data-href],[data-url],[data-link],[data-magnet],[data-torrent],[onclick]"));
+        candidates.forEach(function(node) {
+            var values = [node.getAttribute("href"),node.getAttribute("data-href"),node.getAttribute("data-url"),node.getAttribute("data-link"),node.getAttribute("data-magnet"),node.getAttribute("data-torrent"),node.getAttribute("data-download-url"),node.getAttribute("onclick")];
+            var torrent = "";
+            var target = "";
+            for (var i = 0; i < values.length && !torrent; i++) torrent = directTorrentUrl(values[i]);
+            for (var j = 0; j < values.length && !target; j++) target = candidateUrl(values[j]);
+            var label = (node.innerText || node.textContent || node.getAttribute("aria-label") || node.title || "").replace(/\s+/g, " ").trim();
+            if (torrent && !seen[torrent]) {
+                seen[torrent] = true;
+                torrentLinks.push({href:torrent,label:label || (/^magnet:/i.test(torrent) ? "Magnet link" : ".torrent file"),source:node});
+            } else if (!torrent && target && /\b(?:magnet|torrent)\b|\.torrent/i.test(label) && !seen[target]) {
+                seen[target] = true;
+                torrentLinks.push({href:target,label:label || "Torrent file",source:node});
+            } else if (!torrent && target && !/sort by|share|recently updated|start date|most viewed|most replies|first page|next page|previous page|jump to content/i.test(label) && !/\b(?:magnet|torrent)\b|\.torrent/i.test(label) && (/\b(watch|play|stream|video|download|2160p|1080p|720p|480p|4k)\b/i.test(label) || /\.(?:mp4|m4v|mkv|webm|m3u8|mpd)(?:[?#]|$)/i.test(target)) && !seen[target]) {
+                seen[target] = true;
+                videoLinks.push({href:target,label:label || "Open video link",source:node});
+            }
+        });
+        var cachedDetailItems = isWebHdCategory ? topicItems : moviePosterItems;
+        if (isWebHdCategory || isMovieRulzHome) {
+            cachedDetailItems.forEach(function(item) {
+                var cached = topicCache[item.href];
+                if (!cached) return;
+                (cached.magnets || []).forEach(function(link) {
+                    var href = typeof link === "string" ? link : link.href;
+                    if (href && !seen[href]) { seen[href] = true; torrentLinks.push({href:href,label:(typeof link === "string" ? "MAGNET" : link.label) || "MAGNET",source:item.source}); }
+                });
+                (cached.videos || []).forEach(function(link) {
+                    var href = typeof link === "string" ? link : link.href;
+                    if (href && !seen[href]) { seen[href] = true; videoLinks.push({href:href,label:(typeof link === "string" ? "DIRECT VIDEO" : link.label) || "DIRECT VIDEO",source:item.source}); }
+                });
+            });
+        }
+        torrentLinks = torrentLinks.slice(0, 60);
+        videoLinks = videoLinks.slice(0, 60);
+
+        var paginationLinks = { previous: null, next: null, pages: [], current: 1 };
+        var isCategoryPage = isWebHdCategory || isMovieRulzListingPage;
+        function getPageNumber(url) {
+            var raw = String(url || "");
+            var match = raw.match(/[?&](?:page|p)=(\d+)/i) || raw.match(/\/page\/(\d+)(?:\/|$)/i);
+            if (match) return parseInt(match[1], 10);
+            try { var parsed = new URL(raw, window.location.href); return parseInt(parsed.searchParams.get("page") || parsed.searchParams.get("p") || "1", 10) || 1; } catch (error) { return 1; }
+        }
+        if (isCategoryPage) {
+            paginationLinks.current = getPageNumber(window.location.href);
+            var activePage = document.querySelector(".ipsPagination_pageActive,.ipsPagination_page.is-active,.pagination .active,.page-item.active,[aria-current='page']");
+            var activeNumber = activePage && parseInt((activePage.innerText || activePage.textContent || "").trim(), 10);
+            if (activeNumber > 0) paginationLinks.current = activeNumber;
+            var pageNumbers = Object.create(null);
+            anchors.forEach(function(anchor) {
+                var label = (anchor.innerText || anchor.textContent || "").replace(/\s+/g, " ").trim();
+                var rel = (anchor.getAttribute("rel") || "").toLowerCase();
+                var hint = (label + " " + rel + " " + (anchor.getAttribute("aria-label") || "") + " " + String(anchor.className || "")).toLowerCase();
+                var target = navigableFromNode(anchor);
+                if (!target) return;
+                var isPrevious = /previous|prev|newer/i.test(hint) || /[‹«←]/i.test(hint);
+                var isNext = /next|older/i.test(hint) || /[›»→]/i.test(hint);
+                if (isPrevious && !paginationLinks.previous) paginationLinks.previous = {href:target,label:"‹ Previous",source:anchor};
+                else if (isNext && !paginationLinks.next) paginationLinks.next = {href:target,label:"Next ›",source:anchor};
+                var pageNumber = /^\d+$/.test(label) ? parseInt(label, 10) : 0;
+                var pageContext = anchor.closest(".ipsPagination,.pagination,.pages,[class*='pagination'],[class*='Pagination'],[aria-label*='pagination' i]");
+                if (pageNumber > 0 && (pageContext || /page[-_ ]?(?:number|item)|pagination/i.test(hint))) {
+                    pageNumbers[pageNumber] = {href:target,label:String(pageNumber),number:pageNumber,source:anchor};
+                    if (/active|current|selected/i.test(String(anchor.className || "")) || anchor.getAttribute("aria-current") === "page") paginationLinks.current = pageNumber;
+                }
+            });
+            paginationLinks.pages = Object.keys(pageNumbers).map(function(number) { return pageNumbers[number]; }).sort(function(a,b) { return a.number - b.number; });
+        }
+
+        function absoluteTopicUrl(raw, base) {
+            if (!raw) return "";
+            var value = String(raw).replace(/&amp;/gi, "&").replace(/&#x26;/gi, "&").replace(/&#38;/gi, "&").trim();
+            var assigned = value.match(/(?:window\.)?location(?:\.href)?\s*=\s*["']([^"']+)/i) || value.match(/(?:window\.)?open\(\s*["']([^"']+)/i);
+            if (assigned) value = assigned[1];
+            if (/^magnet:/i.test(value)) return value;
+            var embedded = value.match(/https?:\/\/[^"'\x60<>\s)]+|(?:^|[=(\["'])\/[^"'\x60<>\s)]+/i);
+            if (embedded) value = embedded[0].replace(/^[=(\["']/, "");
+            try { return new URL(value, base).href; } catch (error) { return ""; }
+        }
+        function loadTopicDetails(items) {
+            if ((!isWebHdCategory && !isMovieRulzHome) || !items.length || !window.fetch) return;
+            var missing = items.filter(function(item) { return !topicCache[item.href] && !topicPending[item.href]; });
+            if (!missing.length) return;
+            var cursor = 0;
+            function worker() {
+                if (cursor >= missing.length) return Promise.resolve();
+                var item = missing[cursor++];
+                topicPending[item.href] = true;
+                return fetch(item.href, {credentials:"include"}).then(function(response) {
+                    if (!response.ok) throw new Error("Topic page request failed");
+                    return response.text();
+                }).then(function(html) {
+                    var doc = new DOMParser().parseFromString(html, "text/html");
+                    var scope = doc.querySelector(".ipsType_richText,.cPost_content,.ipsComment_content,[data-role=commentContent],article") || doc.body;
+                    var titleNode = doc.querySelector("h1,.ipsType_pageTitle,h2") || doc.querySelector('meta[property="og:title"]');
+                    var title = usableTitle(titleNode ? (titleNode.content || titleNode.innerText || titleNode.textContent) : "") || usableTitle(doc.title || "") || item.label;
+                    var poster = "";
+                    var ogImage = doc.querySelector('meta[property="og:image"]');
+                    if (ogImage && ogImage.content) poster = absoluteTopicUrl(ogImage.content, item.href);
+                    if (!poster) {
+                        var imageNodes = Array.from(doc.querySelectorAll("img"));
+                        var selectedImage = imageNodes.find(function(image) {
+                            var src = image.getAttribute("src") || image.getAttribute("data-src") || image.getAttribute("data-original") || image.getAttribute("data-lazy-src") || "";
+                            var info = (src + " " + (image.alt || "") + " " + (image.title || "") + " " + String(image.className || "")).toLowerCase();
+                            var width = parseInt(image.getAttribute("width") || "0", 10);
+                            var height = parseInt(image.getAttribute("height") || "0", 10);
+                            return src && !/avatar|profile|logo|icon|banner|sprite/.test(info) && (/poster|cover|movie|film|thumbnail|release/.test(info) || (height > width && height > 120));
+                        });
+                        if (selectedImage) poster = absoluteTopicUrl(selectedImage.getAttribute("src") || selectedImage.getAttribute("data-src") || selectedImage.getAttribute("data-original") || selectedImage.getAttribute("data-lazy-src"), item.href);
+                    }
+                    var magnets = [];
+                    var videos = [];
+                    var seenDetail = Object.create(null);
+                    Array.from(scope.querySelectorAll("a[href],button,[data-href],[data-url],[data-link],[data-magnet],[data-torrent],[onclick]")).forEach(function(node) {
+                        var values = [node.getAttribute("href"),node.getAttribute("data-href"),node.getAttribute("data-url"),node.getAttribute("data-link"),node.getAttribute("data-magnet"),node.getAttribute("data-torrent"),node.getAttribute("data-download-url"),node.getAttribute("onclick")];
+                        var label = (node.innerText || node.textContent || node.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
+                        if (/sort by|share|recently updated|start date|most viewed|most replies|first page|next page|previous page|jump to content/i.test(label)) return;
+                        values.forEach(function(raw) {
+                            if (!raw) return;
+                            var magnetMatch = String(raw).match(/magnet:\?[^"'\x60<>\s)]+/i);
+                            var normalized = magnetMatch ? magnetMatch[0] : absoluteTopicUrl(raw, item.href);
+                            if (!normalized) return;
+                            var labelIsTorrent = /\b(?:magnet|torrent)\b|\.torrent/i.test(label);
+                            if (/^magnet:/i.test(normalized) || /\.torrent(?:[?#]|$)/i.test(normalized) || labelIsTorrent) {
+                                if (!seenDetail[normalized]) { seenDetail[normalized] = true; magnets.push({href:normalized,label:label || (/^magnet:/i.test(normalized) ? "MAGNET" : "TORRENT")}); }
+                            } else if (!labelIsTorrent && (/\b(watch|play|stream|video|download|2160p|1080p|720p|480p|4k)\b/i.test(label) || /\.(?:mp4|m4v|mkv|webm|m3u8|mpd)(?:[?#]|$)/i.test(normalized)) && !seenDetail[normalized]) {
+                                seenDetail[normalized] = true;
+                                videos.push({href:normalized,label:label || "DIRECT VIDEO"});
+                            }
+                        });
+                    });
+                    topicCache[item.href] = {title:title,poster:poster,magnets:magnets,videos:videos};
+                }).catch(function() {
+                    topicCache[item.href] = {title:item.label,poster:"",magnets:[],videos:[]};
+                }).then(function() {
+                    delete topicPending[item.href];
+                    renderFocusedMedia();
+                    return worker();
+                });
+            }
+            Promise.all([worker(),worker(),worker()]).then(function() { renderFocusedMedia(); });
+        }
+
+        var panel = document.getElementById("ktele-language-category-menu");
+        if (!panel) {
+            panel = document.createElement("section");
+            panel.id = "ktele-language-category-menu";
+            panel.setAttribute("aria-label", "Language categories, posters and media links");
+        }
+        panel.style.cssText = "display:flex;flex-direction:column;gap:12px;box-sizing:border-box;min-height:100vh;padding:14px;background:#101319;color:#f2f4f8;font:14px sans-serif;position:relative;z-index:2147483647;pointer-events:auto";
+        var signatureItems = isWebHdCategory ? topicItems : moviePosterItems;
+        var topicSignature = signatureItems.map(function(item) {
+            var detail = topicCache[item.href];
+            return item.href + ":" + (detail ? "loaded:" + (detail.poster || "") + ":" + (detail.title || "") + ":" + JSON.stringify(detail.magnets || []) + ":" + JSON.stringify(detail.videos || []) : "pending");
+        }).join("|");
+        var signature = (isMovieRulzPage ? "movierulz" : "") + "#" + (isTamilMvForumsHome ? "forums-home" : "") + "#" + (isLanguageLandingPage ? "language-page" : "") + "#" + topicSignature + "#" + languages.map(function(x){return x.label+"="+x.href;}).join("|") + "#" + torrentLinks.map(function(x){return x.href;}).join("|") + "#" + videoLinks.map(function(x){return x.href;}).join("|") + "#" + (qualityCategory ? navigableFromNode(qualityCategory) : "") + "#" + JSON.stringify(paginationLinks);
+        if (panel.getAttribute("data-signature") !== signature) {
+            panel.setAttribute("data-signature", signature);
+            panel.replaceChildren();
+            function addMediaLink(container, item, type) {
+                var label;
+                if (type === "magnet") {
+                    var torrentKind = /^magnet:/i.test(item.href) ? "MAGNET" : "TORRENT";
+                    var sourceLabel = String(item.label || "").replace(/^(?:www\.)?1tamilmv\.[^\s]+\s*-\s*/i, "").replace(/\.torrent$/i, "").trim();
+                    label = "▶ PLAY " + torrentKind + (sourceLabel && !/^(?:magnet|magnet link|torrent|torrent file)$/i.test(sourceLabel) ? " · " + sourceLabel : "");
+                } else {
+                    label = item.label || "DIRECT VIDEO";
+                }
+                container.appendChild(makeLink({href:item.href,label:label,source:item.source},"display:block;max-width:100%;box-sizing:border-box;padding:11px;border-radius:8px;background:#202630;color:" + (type === "magnet" ? "#23d5f3" : "#f3c765") + "!important;overflow-wrap:anywhere;text-decoration:underline!important;font-weight:700;cursor:pointer;pointer-events:auto"));
+            }
+            if (isTamilMvForumsHome) {
+                languages.forEach(function(item) {
+                    panel.appendChild(makeLink(item,"display:flex;align-items:center;min-height:52px;padding:0 16px;border-radius:10px;background:#282d37;color:#f3f6fc!important;text-decoration:none!important;font-weight:700;cursor:pointer;pointer-events:auto"));
+                });
+            } else if (isLanguageLandingPage) {
+                if (qualityCategory) panel.appendChild(makeLink({href:navigableFromNode(qualityCategory),label:"WEB-HD / iTunes-HD / BluRay",source:qualityCategory},"display:block;padding:16px;border-radius:10px;background:#282d37;color:#f3f6fc!important;text-decoration:none!important;font-weight:700;cursor:pointer;pointer-events:auto"));
+            } else if (isMovieRulzPage) {
+                languages.forEach(function(item) {
+                    panel.appendChild(makeLink(item,"display:inline-flex;align-items:center;min-height:42px;padding:0 14px;border-radius:9px;background:#282d37;color:#f3f6fc!important;text-decoration:none!important;font-weight:700;cursor:pointer;pointer-events:auto"));
+                });
+                var movieCardLinks = Object.create(null);
+                posters.forEach(function(item) {
+                    var detail = item.href ? (topicCache[item.href] || {}) : {};
+                    var cardTitle = detail.title || item.label;
+                    var posterSrc = detail.poster || item.src;
+                    var card = document.createElement("article");
+                    card.style.cssText = "display:flex;flex-direction:column;gap:10px;min-width:0;border-radius:12px;overflow:hidden;background:#202630;padding:10px";
+                    var posterLink = item.href ? makeLink({href:item.href,label:cardTitle,source:item.source},"display:block;width:100%;cursor:pointer;pointer-events:auto") : document.createElement("div");
+                    var img = document.createElement("img");
+                    img.src = posterSrc;
+                    img.alt = cardTitle;
+                    img.loading = "lazy";
+                    img.style.cssText = "display:block;width:100%;height:270px;object-fit:contain;border-radius:8px;background:#141820";
+                    posterLink.appendChild(img);
+                    card.appendChild(posterLink);
+                    var caption = makeLink({href:item.href,label:cardTitle,source:item.source},"display:block;padding:2px;color:#f3f6fc!important;font-size:16px;font-weight:700;line-height:1.4;overflow-wrap:anywhere;text-decoration:none!important;cursor:pointer");
+                    card.appendChild(caption);
+                    if (!isMovieRulzListingPage) {
+                    (detail.magnets || []).forEach(function(link) {
+                        var href = typeof link === "string" ? link : link.href;
+                        if (!href || movieCardLinks[href]) return;
+                        movieCardLinks[href] = true;
+                        addMediaLink(card,{href:href,label:typeof link === "string" ? "" : link.label,source:item.source},"magnet");
+                    });
+                    (detail.videos || []).forEach(function(link) {
+                        var href = typeof link === "string" ? link : link.href;
+                        if (!href || movieCardLinks[href]) return;
+                        movieCardLinks[href] = true;
+                        addMediaLink(card,{href:href,label:typeof link === "string" ? "" : link.label,source:item.source},"video");
+                    });
+                    torrentLinks.forEach(function(link) {
+                        if (link.source === item.source && !movieCardLinks[link.href]) {
+                            movieCardLinks[link.href] = true;
+                            addMediaLink(card,link,"magnet");
+                        }
+                    });
+                    videoLinks.forEach(function(link) {
+                        if (link.source === item.source && !movieCardLinks[link.href]) {
+                            movieCardLinks[link.href] = true;
+                            addMediaLink(card,link,"video");
+                        }
+                    });
+                    }
+                    panel.appendChild(card);
+                });
+                if (!isMovieRulzListingPage) {
+                var movieExtraLinks = null;
+                function addMovieExtraLink(item,type) {
+                    if (movieCardLinks[item.href]) return;
+                    movieCardLinks[item.href] = true;
+                    if (!movieExtraLinks) {
+                        movieExtraLinks = document.createElement("article");
+                        movieExtraLinks.style.cssText = "display:flex;flex-direction:column;gap:10px;width:100%;box-sizing:border-box;border-radius:12px;background:#202630;padding:12px";
+                        var heading = document.createElement("div");
+                        heading.textContent = "Additional links";
+                        heading.style.cssText = "color:#f3f6fc;font-size:16px;font-weight:700";
+                        movieExtraLinks.appendChild(heading);
+                    }
+                    addMediaLink(movieExtraLinks,item,type);
+                }
+                torrentLinks.forEach(function(item) { addMovieExtraLink(item,"magnet"); });
+                videoLinks.forEach(function(item) { addMovieExtraLink(item,"video"); });
+                if (movieExtraLinks) panel.appendChild(movieExtraLinks);
+                }
+            } else {
+                if (isWebHdCategory && topicItems.length) {
+                    var releaseGrid = document.createElement("div");
+                    releaseGrid.style.cssText = "display:flex;flex-direction:column;gap:12px;width:100%";
+                    var cardLinkSet = Object.create(null);
+                    topicItems.forEach(function(item) {
+                        var detail = topicCache[item.href] || {};
+                        var listPoster = posters.find(function(poster) { return poster.href === item.href; });
+                        var posterSrc = detail.poster || (listPoster && listPoster.src) || "";
+                        var card = document.createElement("article");
+                        card.style.cssText = "display:flex;flex-direction:column;gap:10px;min-width:0;width:100%;box-sizing:border-box;border-radius:12px;overflow:hidden;background:#202630;padding:12px";
+                        if (posterSrc) {
+                            var posterLink = makeLink({href:item.href,label:detail.title || item.label,source:item.source},"display:block;width:100%;cursor:pointer;pointer-events:auto");
+                            var img = document.createElement("img");
+                            img.src = posterSrc;
+                            img.alt = detail.title || item.label;
+                            img.loading = "lazy";
+                            img.style.cssText = "display:block;width:100%;height:270px;object-fit:contain;border-radius:8px;background:#141820";
+                            posterLink.appendChild(img);
+                            card.appendChild(posterLink);
+                        }
+                        var titleLink = makeLink({href:item.href,label:detail.title || item.label,source:item.source},"display:block;padding:2px;color:#f3f6fc!important;font-size:16px;font-weight:700;line-height:1.4;overflow-wrap:anywhere;text-decoration:none!important;cursor:pointer");
+                        card.appendChild(titleLink);
+                        releaseGrid.appendChild(card);
+                    });
+                    panel.appendChild(releaseGrid);
+                } else {
+                    posters.forEach(function(item) {
+                        var card = document.createElement("article");
+                        card.style.cssText = "display:flex;flex-direction:column;gap:10px;width:100%;box-sizing:border-box;border-radius:12px;overflow:hidden;background:#202630;padding:12px";
+                        var posterLink = item.href ? makeLink({href:item.href,label:item.label,source:item.source},"display:block;width:100%;cursor:pointer;pointer-events:auto") : document.createElement("div");
+                        var img = document.createElement("img");
+                        img.src = item.src;
+                        img.alt = item.label;
+                        img.loading = "lazy";
+                        img.style.cssText = "display:block;width:100%;height:270px;object-fit:contain;border-radius:8px;background:#141820";
+                        posterLink.appendChild(img);
+                        card.appendChild(posterLink);
+                        var caption = document.createElement("div");
+                        caption.textContent = item.label || pageTitle;
+                        caption.style.cssText = "padding:2px;color:#f3f6fc;font-size:16px;font-weight:700;line-height:1.4;overflow-wrap:anywhere";
+                        card.appendChild(caption);
+                        panel.appendChild(card);
+                    });
+                    var remainingLinksCard = null;
+                    function appendRemainingLink(item,type) {
+                        if (!remainingLinksCard) {
+                            remainingLinksCard = document.createElement("article");
+                            remainingLinksCard.style.cssText = "display:flex;flex-direction:column;gap:10px;width:100%;box-sizing:border-box;border-radius:12px;background:#202630;padding:12px";
+                            var heading = document.createElement("div");
+                            heading.textContent = "Additional links";
+                            heading.style.cssText = "color:#f3f6fc;font-size:16px;font-weight:700";
+                            remainingLinksCard.appendChild(heading);
+                        }
+                        addMediaLink(remainingLinksCard,item,type);
+                    }
+                    torrentLinks.forEach(function(item) { appendRemainingLink(item,"magnet"); });
+                    videoLinks.forEach(function(item) { appendRemainingLink(item,"video"); });
+                    if (remainingLinksCard) panel.appendChild(remainingLinksCard);
+                }
+            }
+            if (isCategoryPage && (paginationLinks.previous || paginationLinks.next || paginationLinks.pages.length)) {
+                var navigation = document.createElement("nav");
+                navigation.setAttribute("aria-label", "Category pages");
+                navigation.style.cssText = "position:sticky;bottom:0;z-index:2147483647;display:flex;align-items:center;gap:6px;max-width:100%;overflow-x:auto;padding:10px 8px;background:#101319;border-top:1px solid #3a414d";
+                function addPageLabel(label, active) {
+                    var node = document.createElement("span");
+                    node.textContent = label;
+                    node.style.cssText = "flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;min-width:40px;min-height:40px;padding:0 10px;border-radius:8px;background:" + (active ? "#13cfeF" : "#282d37") + ";color:" + (active ? "#001117" : "#f3f6fc") + ";font-weight:700";
+                    navigation.appendChild(node);
+                }
+                if (paginationLinks.previous) navigation.appendChild(makeLink(paginationLinks.previous,"flex:0 0 auto;display:inline-flex;align-items:center;min-height:40px;padding:0 10px;border-radius:8px;background:#282d37;color:#f3f6fc!important;text-decoration:none!important;font-weight:700"));
+                addPageLabel("Page " + paginationLinks.current, true);
+                paginationLinks.pages.forEach(function(page) {
+                    if (page.number === paginationLinks.current) return;
+                    navigation.appendChild(makeLink(page,"flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;min-width:40px;min-height:40px;padding:0 10px;border-radius:8px;background:#282d37;color:#f3f6fc!important;text-decoration:none!important;font-weight:700"));
+                });
+                if (paginationLinks.next) navigation.appendChild(makeLink(paginationLinks.next,"flex:0 0 auto;display:inline-flex;align-items:center;min-height:40px;padding:0 10px;border-radius:8px;background:#13cfeF;color:#001117!important;text-decoration:none!important;font-weight:700"));
+                panel.appendChild(navigation);
+            }
+        }
+        var style = document.getElementById("ktele-focused-view-style");
+        if (!style) {
+            style = document.createElement("style");
+            style.id = "ktele-focused-view-style";
+            (document.head || document.documentElement).appendChild(style);
+        }
+        style.textContent = "body.ktele-focus-view{margin:0!important;background:#101319!important;pointer-events:auto!important}body.ktele-focus-view>:not(#ktele-language-category-menu){display:none!important;pointer-events:none!important}#ktele-language-category-menu{display:flex!important;pointer-events:auto!important}#ktele-language-category-menu a,#ktele-language-category-menu button{pointer-events:auto!important;position:relative;z-index:2147483647}";
+        if (panel.parentElement !== document.body) document.body.insertBefore(panel, document.body.firstChild);
+        document.body.classList.add("ktele-focus-view");
+        loadTopicDetails(isWebHdCategory ? topicItems : moviePosterItems);
+    }
+    renderFocusedMedia();
+    setTimeout(renderFocusedMedia, 700);
+    setTimeout(renderFocusedMedia, 1800);
+})();
+"""
 private val BLOCKED_AD_HOST_MARKERS = listOf(
     "doubleclick.net", "googlesyndication.com", "googleadservices.com",
     "adservice.google.com", "adsystem.com", "adnxs.com", "amazon-adsystem.com",
@@ -2255,7 +2861,10 @@ private val BLOCKED_AD_HOST_MARKERS = listOf(
     "ad-maven.com", "adf.ly", "linkvertise.com", "taboola.com", "outbrain.com",
     "revcontent.com", "mgid.com", "criteo.com", "media.net", "quantserve.com",
     "scorecardresearch.com", "sharethrough.com", "bidvertiser.com", "appier.com",
-    "googletagmanager.com", "googletagservices.com"
+    "googletagmanager.com", "googletagservices.com", "adcash.com",
+    "popunder.net", "adfoc.us", "clickadilla.com", "exosrv.com",
+    "smartadserver.com", "casalemedia.com", "rubiconproject.com", "openx.net",
+    "pubmatic.com", "adsrvr.org", "moatads.com", "adform.net"
 )
 
 private val BLOCKED_AD_PATH_MARKERS = listOf(
@@ -2280,6 +2889,23 @@ private fun isBlockedAdRequest(rawUrl: String): Boolean {
     return BLOCKED_AD_HOST_MARKERS.any { host == it || host.endsWith(".$it") } ||
         BLOCKED_AD_PATH_MARKERS.any { lowerUrl.contains(it) }
 }
+private fun isSuspiciousAdLandingUrl(rawUrl: String): Boolean {
+    val value = rawUrl.lowercase()
+    val gambling = listOf("casino", "gambling", "betting", "sportsbook", "slotlounge", "lucky7", "neosurf")
+        .any { value.contains(it) }
+    val promotion = listOf("bonus", "deposit", "play-now", "choose-and-play", "sponsored", "affiliate", "casino-review")
+        .any { value.contains(it) } || (value.contains("best") && value.contains("casino"))
+    return gambling && promotion
+}
+
+private fun isCrossSiteMainFrameNavigation(currentUrl: String, targetUrl: String): Boolean {
+    val currentHost = runCatching { Uri.parse(currentUrl).host?.lowercase() }.getOrNull() ?: return false
+    val targetHost = runCatching { Uri.parse(targetUrl).host?.lowercase() }.getOrNull() ?: return false
+    return currentHost != targetHost &&
+        !currentHost.endsWith(".$targetHost") &&
+        !targetHost.endsWith(".$currentHost")
+}
+
 private const val AUTOEMBED_START_WATCHING_HOOK = """
 (function() {
     if (window.__kteleAutoEmbedStartHook) return;
@@ -2364,6 +2990,46 @@ private const val AD_CLEANUP_HOOK = """
             });
         });
     }).observe(document.documentElement, { childList: true, subtree: true });
+})();
+"""
+
+private const val POPUP_BLOCKER_HOOK = """
+(function() {
+    if (window.__ktelePopupBlockerInstalled) return;
+    window.__ktelePopupBlockerInstalled = true;
+    window.open = function() { return null; };
+    document.addEventListener("click", function(event) {
+        var link = event.target.closest && event.target.closest("a[target=\"_blank\"]");
+        if (link) link.removeAttribute("target");
+    }, true);
+})();
+"""
+
+private const val PROMOTIONAL_LANDING_BLOCK_HOOK = """
+(function() {
+    if (window.__ktelePromoLandingInstalled) return;
+    window.__ktelePromoLandingInstalled = true;
+    var blocked = false;
+    var scheduled = false;
+    function inspectPage() {
+        if (blocked || !document.documentElement) return;
+        var heading = document.querySelector("h1");
+        var text = ((document.title || "") + " " +
+            (heading ? (heading.innerText || heading.textContent || "") : "") + " " +
+            ((document.body && document.body.innerText) || "").slice(0, 2500)).toLowerCase();
+        var gambling = /\b(casino|casinos|gambling|betting|sportsbook|slot\s?games?|neosurf)\b/i.test(text);
+        var promotion = /\b(choose and play|play now|claim (your )?bonus|deposit bonus|best .{0,40} casinos?|sponsored|affiliate)\b/i.test(text) || /100%\s*up to/i.test(text);
+        if (!gambling || !promotion) return;
+        blocked = true;
+        document.documentElement.innerHTML = '<head><meta name="viewport" content="width=device-width, initial-scale=1"><style>body{margin:0;background:#08080b;color:#fff;font:16px sans-serif;display:grid;min-height:100vh;place-items:center;text-align:center}main{padding:24px}button{background:#13cff0;border:0;border-radius:10px;padding:12px 20px;font-size:16px}</style></head><body><main><h2>Promotional page blocked</h2><p>This in-app browser blocked a gambling or affiliate landing page.</p><button onclick="history.back()">Go back</button></main></body>';
+    }
+    function scheduleInspection() {
+        if (scheduled || blocked) return;
+        scheduled = true;
+        setTimeout(function() { scheduled = false; inspectPage(); }, 250);
+    }
+    inspectPage();
+    new MutationObserver(scheduleInspection).observe(document.documentElement, {childList:true, subtree:true});
 })();
 """
 
@@ -2926,6 +3592,8 @@ class MainActivity : ComponentActivity() {
     private var menuOpen by mutableStateOf(true)
     private var mediaHubOpen by mutableStateOf(false)
     private var stremioCatalogOpen by mutableStateOf(false)
+    private var stremioInitialCatalogId by mutableStateOf<String?>(null)
+    private var stremioReturnToBrowserHome by mutableStateOf(false)
     private var torrentHubOpen by mutableStateOf(false)
     private var telegramLoginOpen by mutableStateOf(false)
     private var iptvPlaylistUrl by mutableStateOf(DEFAULT_IPTV_PLAYLIST_URL)
@@ -2941,6 +3609,8 @@ class MainActivity : ComponentActivity() {
     private var torrentPreparing by mutableStateOf(false)
     private var torrentDownloadMode by mutableStateOf(false)
     private var torrentProgress by mutableStateOf(0)
+    private var torrentSeeds by mutableStateOf(0)
+    private var torrentDownloadSpeed by mutableStateOf(0)
     private var torrentError by mutableStateOf("")
 
 
@@ -2949,6 +3619,7 @@ class MainActivity : ComponentActivity() {
     ) {
         super.onCreate(savedInstanceState)
 
+        resetSavedBrowserBookmarksOnce()
         installCrashReporter()
         lastCrashReport = readAndClearCrashReport()
 
@@ -2988,6 +3659,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private var lastCrashReport by mutableStateOf<String?>(null)
+
+    private fun resetSavedBrowserBookmarksOnce() {
+        val preferences = getSharedPreferences("browser_bookmarks", Context.MODE_PRIVATE)
+        val resetKey = "saved_bookmarks_cleared_v1_0_9"
+        if (!preferences.getBoolean(resetKey, false)) {
+            preferences.edit().remove("urls").putBoolean(resetKey, true).apply()
+        }
+    }
 
     private fun crashReportFile() = java.io.File(filesDir, "last_crash.txt")
 
@@ -3076,7 +3755,7 @@ class MainActivity : ComponentActivity() {
                 .removeFilesAfterStop(false)
                 .maxConnections(150)
                 .maxActiveDHT(100)
-                // Start playback after a small initial buffer. TorrentDataSource
+                // Wait for a steadier initial torrent buffer. TorrentDataSource
                 // will request the following pieces as ExoPlayer advances.
                 .prepareSize(TORRENT_PREPARE_BYTES)
                 .build()
@@ -3144,6 +3823,8 @@ class MainActivity : ComponentActivity() {
                         status: StreamStatus?
                     ) {
                         torrentProgress = status?.bufferProgress ?: 0
+                        torrentSeeds = status?.seeds ?: 0
+                        torrentDownloadSpeed = status?.downloadSpeed ?: 0
                     }
 
                     override fun onStreamStopped() {
@@ -3601,6 +4282,16 @@ class MainActivity : ComponentActivity() {
         }
         torrentError = ""
         torrentProgress = 0
+        torrentSeeds = 0
+        torrentDownloadSpeed = 0
+    }
+
+
+    private fun playTorrentSource(rawUrl: String, assumeTorrent: Boolean = false) {
+        val source = if (assumeTorrent) rawUrl.trim() else normalizeTorrentSource(rawUrl) ?: return
+        if (source.isBlank()) return
+        showTorrentSource(source, assumeTorrent = true)
+        startTorrent(download = false)
     }
 
 
@@ -3610,6 +4301,8 @@ class MainActivity : ComponentActivity() {
         torrentPreparing = true
         torrentError = ""
         torrentProgress = 0
+        torrentSeeds = 0
+        torrentDownloadSpeed = 0
         try {
             if (torrentStream == null) initTorrentStream()
             val stream = torrentStream ?: throw IllegalStateException("Torrent engine is not initialized")
@@ -3707,9 +4400,12 @@ class MainActivity : ComponentActivity() {
             stremioCatalogOpen -> {
                 Box(modifier = Modifier.fillMaxSize()) {
                     StremioCatalogScreen(
+                        initialCatalogId = stremioInitialCatalogId,
                         onBack = {
-                            stremioCatalogOpen = false
-                            mediaHubOpen = true
+                            val returnToBrowser = stremioReturnToBrowserHome
+                            stremioInitialCatalogId = null
+                            stremioReturnToBrowserHome = false
+                            if (returnToBrowser) openBrowserHome() else openMediaHub()
                         },
                         onPlay = { source ->
                             showTorrentSource(
@@ -3752,7 +4448,46 @@ class MainActivity : ComponentActivity() {
 
 
     @Composable
-    private fun PlayerScreen(
+    private fun PlayerScreen(item: VideoItem) {
+        val context = LocalContext.current
+        LaunchedEffect(item.localPath, item.torrent, item.fileId) {
+            val host = context as? Activity
+            if (host == null) {
+                torrentError = "Could not open the LibVLC player."
+                return@LaunchedEffect
+            }
+            torrentError = ""
+            try {
+                val torrent = item.torrent
+                if (torrent != null) {
+                    val file = File(item.localPath ?: torrent.videoFile.absolutePath)
+                    TorrentVlcSession.open(torrent, file, item.size, item.title) { stopTorrent() }
+                } else {
+                    TorrentVlcSession.openTelegram(item.fileId, item.size, item.title, item.localPath?.let { File(it) }) { request -> sendBlocking(request) }
+                }
+                host.startActivity(Intent(host, TorrentVlcPlayerActivity::class.java))
+                playing = null
+            } catch (e: Throwable) {
+                TorrentVlcSession.stopAndClear()
+                torrentError = "Could not launch LibVLC: " + (e.message ?: e.javaClass.simpleName)
+            }
+        }
+
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            if (torrentError.isNotBlank()) {
+                Text(torrentError, color = Color.White)
+            } else {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    CircularProgressIndicator()
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text("Opening LibVLC player…", color = Color.White)
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun ExoPlayerScreen(
         item: VideoItem
     ) {
         val context = LocalContext.current
@@ -3782,6 +4517,12 @@ class MainActivity : ComponentActivity() {
             mutableStateOf("")
         }
         var qualityOverlayVisible by remember(item.fileId) { mutableStateOf(false) }
+        var controlsLocked by remember(item.fileId) { mutableStateOf(false) }
+        var fillScreen by remember(item.fileId) { mutableStateOf(false) }
+        var trackDialogType by remember(item.fileId) { mutableStateOf<Int?>(null) }
+        var gestureHint by remember(item.fileId) { mutableStateOf<String?>(null) }
+        val audioManager = remember(context) { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+        val maxMusicVolume = remember(audioManager) { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
         var playbackHasStarted by remember(item.fileId, item.localPath, item.torrent) { mutableStateOf(false) }
         var playerView by remember(item.fileId, item.localPath, item.torrent) { mutableStateOf<PlayerView?>(null) }
         var activeVideoQuality by remember(item.fileId) { mutableStateOf(item.videoQuality) }
@@ -3798,6 +4539,7 @@ class MainActivity : ComponentActivity() {
         var estimatedStartSeconds by remember(item.fileId) {
             mutableStateOf<Long?>(null)
         }
+        var torrentBufferingDurationMs by remember(item.fileId) { mutableStateOf(0L) }
 
         DisposableEffect(Unit) {
             val actionBar = activity?.actionBar
@@ -3984,6 +4726,11 @@ class MainActivity : ComponentActivity() {
                         bufferingStartedAtMs = nowMs
                         wasBuffering = true
                     }
+                    torrentBufferingDurationMs = if (item.torrent != null && playbackHasStarted) {
+                        (nowMs - bufferingStartedAtMs).coerceAtLeast(0L)
+                    } else {
+                        0L
+                    }
                     if (bufferedDeltaMs < 0L) {
                         bufferedMsPerWallMs = 0.0
                         hasBufferRate = false
@@ -4007,6 +4754,7 @@ class MainActivity : ComponentActivity() {
                     hasBufferRate = false
                     lastBufferProgressTimeMs = nowMs
                     wasBuffering = false
+                    torrentBufferingDurationMs = 0L
                 }
 
                 if (currentState == Player.STATE_READY && player.playWhenReady) {
@@ -4041,19 +4789,17 @@ class MainActivity : ComponentActivity() {
                     val detected = listOf(codec, channels).filter { it.isNotBlank() }.distinct().joinToString(" · ")
                     if (detected.isNotBlank()) activeAudioQuality = detected
                 }
-                if (playbackHasStarted) {
-                    showSubtitleColorOptions = false
-                }
                 estimatedStartSeconds =
                     if (currentState != Player.STATE_BUFFERING) {
                         null
                     } else {
-                        val targetBufferedMs =
-                            if (playbackHasStarted) {
-                                VIDEO_REBUFFER_BUFFER_MS.toLong()
-                            } else {
-                                VIDEO_START_BUFFER_MS.toLong()
-                            }
+                        val targetBufferedMs = if (item.torrent != null) {
+                            if (playbackHasStarted) TORRENT_REBUFFER_BUFFER_MS.toLong()
+                            else TORRENT_START_BUFFER_MS.toLong()
+                        } else {
+                            if (playbackHasStarted) VIDEO_REBUFFER_BUFFER_MS.toLong()
+                            else VIDEO_START_BUFFER_MS.toLong()
+                        }
                         val remainingBufferMs =
                             (targetBufferedMs - currentBufferedDurationMs)
                                 .coerceAtLeast(0L)
@@ -4102,12 +4848,58 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        LaunchedEffect(gestureHint) {
+            if (gestureHint != null) {
+                delay(1_000L)
+                gestureHint = null
+            }
+        }
+
         BackHandler {
             playing = null
         }
 
         Box(
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(item.fileId, controlsLocked) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        if (controlsLocked || down.position.y > size.height * 0.82f) return@awaitEachGesture
+                        val startX = down.position.x
+                        val startY = down.position.y
+                        val startVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                        val initialBrightness = activity?.window?.attributes?.screenBrightness
+                            ?.takeIf { it >= 0f } ?: 0.5f
+                        var adjusting = false
+                        var pressed = true
+                        while (pressed) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull() ?: break
+                            val dx = change.position.x - startX
+                            val dy = change.position.y - startY
+                            if (!adjusting && kotlin.math.abs(dy) > 24f && kotlin.math.abs(dy) > kotlin.math.abs(dx) * 1.2f) adjusting = true
+                            if (adjusting) {
+                                change.consume()
+                                val fraction = (-dy / size.height.coerceAtLeast(1).toFloat()).coerceIn(-1f, 1f)
+                                if (startX < size.width / 2f) {
+                                    val brightness = (initialBrightness + fraction).coerceIn(0.05f, 1f)
+                                    activity?.window?.let { window ->
+                                        val attributes = window.attributes
+                                        attributes.screenBrightness = brightness
+                                        window.attributes = attributes
+                                    }
+                                    gestureHint = "Brightness " + (brightness * 100f).toInt() + "%"
+                                } else {
+                                    val volume = (startVolume + fraction * maxMusicVolume).toInt().coerceIn(0, maxMusicVolume)
+                                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, volume, 0)
+                                    gestureHint = "Volume " + (volume * 100 / maxMusicVolume) + "%"
+                                }
+                            }
+                            pressed = event.changes.any { it.pressed }
+                        }
+                    }
+                }
         ) {
             if (!playbackHasStarted) {
                 AppLogo(
@@ -4127,17 +4919,26 @@ class MainActivity : ComponentActivity() {
                             subtitleCaptionStyle(selectedSubtitlePreset.color.toInt())
                         )
                         keepScreenOn = true
-                        useController = true
+                        useController = !controlsLocked
                         controllerShowTimeoutMs = 2_500
                         controllerAutoShow = false
                         setControllerVisibilityListener(PlayerView.ControllerVisibilityListener { visibility ->
                             qualityOverlayVisible = playbackHasStarted && visibility == View.VISIBLE
                         })
-                        resizeMode =
+                        resizeMode = if (fillScreen) {
                             AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                        } else {
+                            AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        }
                     }
                 },
                 update = { playerView ->
+                    playerView.useController = !controlsLocked
+                    playerView.resizeMode = if (fillScreen) {
+                        AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                    } else {
+                        AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    }
                     playerView.subtitleView?.setStyle(
                         subtitleCaptionStyle(selectedSubtitlePreset.color.toInt())
                     )
@@ -4164,57 +4965,54 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            Column(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(16.dp),
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (item.torrent == null && !playbackHasStarted) {
-                    Button(
-                        onClick = {
-                            showSubtitleColorOptions = !showSubtitleColorOptions
+            if (qualityOverlayVisible && !controlsLocked) {
+                Column(
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(start = 8.dp, end = 8.dp, bottom = 82.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Surface(color = Color(0xCC101319), shape = RoundedCornerShape(16.dp)) {
+                        Row(modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = { player.seekTo((player.currentPosition - 10_000L).coerceAtLeast(0L)) }) { Text("↶ 10") }
+                            TextButton(onClick = { if (player.isPlaying) player.pause() else player.play() }) { Text(if (isVideoPlaying) "Ⅱ" else "▶") }
+                            TextButton(onClick = { val end = player.duration; val target = player.currentPosition + 10_000L; player.seekTo(if (end > 0L) target.coerceAtMost(end) else target) }) { Text("10 ↷") }
                         }
-                    ) {
-                        Text("Subtitle: ${selectedSubtitlePreset.label}")
                     }
+                    Surface(color = Color(0xCC101319), shape = RoundedCornerShape(16.dp)) {
+                        Row(modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = { trackDialogType = C.TRACK_TYPE_AUDIO }) { Text("Audio") }
+                            TextButton(onClick = { trackDialogType = C.TRACK_TYPE_TEXT }) { Text("Subtitles") }
+                            TextButton(onClick = { showSubtitleColorOptions = true }) { Text("Color") }
+                            TextButton(onClick = {
+                                fillScreen = !fillScreen
+                                playerView?.resizeMode = if (fillScreen) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            }) { Text(if (fillScreen) "Aspect: Fill" else "Aspect: Fit") }
+                            TextButton(onClick = {
+                                controlsLocked = true
+                                qualityOverlayVisible = false
+                                playerView?.hideController()
+                                playerView?.useController = false
+                            }) { Text("Lock") }
+                        }
+                    }
+                }
+            }
 
-                    if (showSubtitleColorOptions) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                            shape = RoundedCornerShape(12.dp),
-                            tonalElevation = 6.dp
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text("Subtitle color")
-                                subtitleColorPresets.forEach { preset ->
-                                    TextButton(
-                                        onClick = {
-                                            subtitleColorId = preset.id
-                                            preferences.edit()
-                                                .putString(SUBTITLE_COLOR_KEY, preset.id)
-                                                .apply()
-                                            showSubtitleColorOptions = false
-                                        },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text(
-                                            text = if (preset.id == subtitleColorId) {
-                                                "✓ ${preset.label}"
-                                            } else {
-                                                preset.label
-                                            },
-                                            color = Color(preset.color)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+            if (controlsLocked) {
+                Button(
+                    onClick = {
+                        controlsLocked = false
+                        playerView?.useController = true
+                        playerView?.showController()
+                        qualityOverlayVisible = true
+                    },
+                    modifier = Modifier.align(Alignment.TopEnd).padding(14.dp)
+                ) { Text("🔒 Locked · Tap to unlock") }
+            }
+
+            gestureHint?.let { hint ->
+                Surface(modifier = Modifier.align(Alignment.Center), color = Color(0xDD101010), shape = RoundedCornerShape(18.dp)) {
+                    Text(hint, color = Color.White, modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp))
                 }
             }
 
@@ -4233,6 +5031,12 @@ class MainActivity : ComponentActivity() {
                         color = Color.White,
                         style = MaterialTheme.typography.bodyLarge
                     )
+                    if (item.torrent != null && playbackHasStarted &&
+                        torrentBufferingDurationMs >= TORRENT_STALLED_SOURCE_HINT_MS
+                    ) {
+                        Text("This source is slow. Try another release with more seeders.", color = Color.White)
+                        Button(onClick = { playing = null }) { Text("Choose another source") }
+                    }
                 }
             }
 
@@ -4251,6 +5055,79 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+
+        val selectedTrackType = trackDialogType
+        if (selectedTrackType != null) {
+            val choices = player.currentTracks.groups.flatMap { group ->
+                if (group.type != selectedTrackType) emptyList()
+                else (0 until group.length).filter { group.isTrackSupported(it) }.map { group to it }
+            }
+            fun applyTrackChoice(choice: Pair<Tracks.Group, Int>?) {
+                val builder = player.trackSelectionParameters.buildUpon()
+                    .clearOverridesOfType(selectedTrackType)
+                    .setTrackTypeDisabled(selectedTrackType, choice == null && selectedTrackType == C.TRACK_TYPE_TEXT)
+                if (choice != null) {
+                    builder.setTrackTypeDisabled(selectedTrackType, false)
+                    builder.addOverride(TrackSelectionOverride(choice.first.mediaTrackGroup, listOf(choice.second)))
+                } else if (selectedTrackType != C.TRACK_TYPE_TEXT) {
+                    builder.setTrackTypeDisabled(selectedTrackType, false)
+                }
+                player.trackSelectionParameters = builder.build()
+                trackDialogType = null
+            }
+            fun trackLabel(group: Tracks.Group, index: Int): String {
+                val format = group.getTrackFormat(index)
+                return listOfNotNull(
+                    format.label?.takeIf { it.isNotBlank() },
+                    format.language?.takeIf { it.isNotBlank() },
+                    format.codecs?.takeIf { it.isNotBlank() },
+                    if (selectedTrackType == C.TRACK_TYPE_AUDIO && format.channelCount > 0) format.channelCount.toString() + "ch" else null
+                ).distinct().joinToString(" · ").ifBlank { "Track " + (index + 1) }
+            }
+            AlertDialog(
+                onDismissRequest = { trackDialogType = null },
+                title = { Text(if (selectedTrackType == C.TRACK_TYPE_AUDIO) "Audio track" else "Subtitles") },
+                text = {
+                    Column(modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                        if (selectedTrackType == C.TRACK_TYPE_TEXT) {
+                            TextButton(onClick = { applyTrackChoice(null) }, modifier = Modifier.fillMaxWidth()) { Text("Off", modifier = Modifier.fillMaxWidth()) }
+                        } else {
+                            TextButton(onClick = { applyTrackChoice(null) }, modifier = Modifier.fillMaxWidth()) { Text("Auto / device default", modifier = Modifier.fillMaxWidth()) }
+                        }
+                        if (choices.isEmpty()) Text("No tracks available in this file.", modifier = Modifier.padding(12.dp))
+                        choices.forEach { choice ->
+                            TextButton(onClick = { applyTrackChoice(choice) }, modifier = Modifier.fillMaxWidth()) {
+                                Text(trackLabel(choice.first, choice.second), modifier = Modifier.fillMaxWidth())
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { trackDialogType = null }) { Text("Close") } }
+            )
+        }
+        if (showSubtitleColorOptions) {
+            AlertDialog(
+                onDismissRequest = { showSubtitleColorOptions = false },
+                title = { Text("Subtitle text color") },
+                text = {
+                    Column {
+                        subtitleColorPresets.forEach { preset ->
+                            TextButton(
+                                onClick = {
+                                    subtitleColorId = preset.id
+                                    preferences.edit().putString(SUBTITLE_COLOR_KEY, preset.id).apply()
+                                    showSubtitleColorOptions = false
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(if (preset.id == subtitleColorId) "✓ " + preset.label else preset.label, color = Color(preset.color))
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { showSubtitleColorOptions = false }) { Text("Close") } }
+            )
         }
     }
 
@@ -4313,7 +5190,7 @@ class MainActivity : ComponentActivity() {
                             )
                             Spacer(modifier = Modifier.height(22.dp))
                             Text(
-                                text = "Select Download Source",
+                                text = "PLAYBACK STATUS",
                                 color = Color.White,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
@@ -4366,9 +5243,16 @@ class MainActivity : ComponentActivity() {
                                     CircularProgressIndicator(modifier = Modifier.size(22.dp))
                                     Spacer(modifier = Modifier.size(10.dp))
                                     Column {
-                                        Text("Finding peers and preparing video…", color = Color.White)
-                                        if (torrentProgress > 0) {
-                                            Text("Buffered: ${torrentProgress}%", color = Color(0xFFB9C2D0))
+                                        Text("Connecting to peers…", color = Color.White)
+                                        val speedLabel = when {
+                                            torrentDownloadSpeed >= 1024 * 1024 -> String.format(java.util.Locale.US, "%.2f MB/s", torrentDownloadSpeed / (1024.0 * 1024.0))
+                                            torrentDownloadSpeed >= 1024 -> String.format(java.util.Locale.US, "%.0f KB/s", torrentDownloadSpeed / 1024.0)
+                                            else -> torrentDownloadSpeed.toString() + " B/s"
+                                        }
+                                        Text("Seeds: " + torrentSeeds + "  ·  " + speedLabel, color = Color(0xFFB9C2D0))
+                                        Text("Buffered: " + torrentProgress + "%", color = Color(0xFFB9C2D0))
+                                        if (torrentSeeds == 0 && torrentDownloadSpeed == 0) {
+                                            Text("No seed data yet — try another torrent if this stays at 0.", color = Color(0xFFFFD080))
                                         }
                                     }
                                 }
@@ -5399,10 +6283,12 @@ class MainActivity : ComponentActivity() {
         torrentHubOpen = true
     }
 
-    private fun openStremioCatalog() {
+    private fun openStremioCatalog(initialCatalogId: String? = null, returnToBrowserHome: Boolean = false) {
         clearPrimaryScreenRoutes()
         selectedBrowserUrl = null
         radioOnlyMode = false
+        stremioInitialCatalogId = initialCatalogId
+        stremioReturnToBrowserHome = returnToBrowserHome
         stremioCatalogOpen = true
     }
 
@@ -6990,13 +7876,72 @@ class MainActivity : ComponentActivity() {
         val defaultMovieForumBookmark = "https://www.1tamilmv.fr/index.php?/forums/forum/36-web-hd-itunes-hd-bluray/"
         val defaultTamilMvHomeBookmark = "https://www.1tamilmv.fr/"
         val defaultVideoSiteBookmark = "https://www.5movierulz.diamonds/"
+        val kStreamCatalogLinks = listOf(
+            "Trending Movies" to "trending-movies",
+            "Trending Series" to "trending-series",
+            "Popular Movies" to "popular-movies",
+            "Popular Series" to "popular-series",
+            "Netflix Movies" to "netflix-movies",
+            "Netflix Series" to "netflix-series"
+        )
+        val languageCategoryLinks = listOf(
+            "Tamil" to "https://www.1tamilmv.fr/index.php?/forums/forum/11-web-hd-itunes-hd-bluray/",
+            "Telugu" to "https://www.1tamilmv.fr/index.php?/forums/forum/24-web-hd-itunes-hd-bluray/",
+            "Hindi" to "https://www.1tamilmv.fr/index.php?/forums/forum/58-web-hd-itunes-hd-bluray/",
+            "Malayalam" to "https://www.1tamilmv.fr/index.php?/forums/forum/36-web-hd-itunes-hd-bluray/",
+            "Kannada" to "https://www.1tamilmv.fr/index.php?/forums/forum/69-web-hd-itunes-hd-bluray/",
+            "English" to "https://www.1tamilmv.fr/index.php?/forums/forum/49-web-hd-itunes-hd-bluray/"
+        )
         val initialUrl = selectedBrowserUrl ?: "https://www.google.com"
+
+        fun isTamilMvPage(rawUrl: String): Boolean {
+            val host = runCatching { Uri.parse(rawUrl).host?.lowercase().orEmpty() }.getOrDefault("")
+            return host == "1tamilmv.fr" || host.endsWith(".1tamilmv.fr") ||
+                host == "1tamilmv.fi" || host.endsWith(".1tamilmv.fi")
+        }
+
+        fun isMovieRulzPage(rawUrl: String): Boolean {
+            val host = runCatching { Uri.parse(rawUrl).host?.lowercase().orEmpty() }.getOrDefault("")
+            return host.contains("movierulz")
+        }
+
+        fun isMediaOnlySitePage(rawUrl: String): Boolean = isTamilMvPage(rawUrl) || isMovieRulzPage(rawUrl)
         var urlText by remember(initialUrl) { mutableStateOf(initialUrl) }
         var searchQuery by remember { mutableStateOf("") }
         var pageError by remember(initialUrl) { mutableStateOf<String?>(null) }
         var browserStartUrl by remember(initialUrl) { mutableStateOf(initialUrl) }
         var browserHome by remember(initialUrl) { mutableStateOf(selectedBrowserUrl == null) }
         var browserView by remember { mutableStateOf<WebView?>(null) }
+        var linksPhotosOnly by remember(initialUrl) { mutableStateOf(true) }
+        var mediaOnlySiteSession by remember(initialUrl) { mutableStateOf(true) }
+        val mediaOnlySiteRequestMode = remember(initialUrl) { java.util.concurrent.atomic.AtomicBoolean(true) }
+        var mediaOnlySiteKind by remember(initialUrl) { mutableStateOf(when { isTamilMvPage(initialUrl) -> "tamil"; isMovieRulzPage(initialUrl) -> "movierulz"; else -> "" }) }
+        var fullPageOverride by remember(initialUrl) { mutableStateOf(false) }
+
+        fun applyLinksPhotosOnly(view: WebView) {
+            // Preserve the full site DOM. Earlier versions removed text nodes and
+            // unmatched links, which could leave an empty list when markup changed.
+            val script = """
+                (function() {
+                    var style = document.getElementById("ktele-links-photos-style");
+                    if (!style) {
+                        style = document.createElement("style");
+                        style.id = "ktele-links-photos-style";
+                        (document.head || document.documentElement).appendChild(style);
+                    }
+                    style.textContent = "a[href]{text-decoration:underline!important} img{max-width:100%!important;height:auto!important;object-fit:contain!important} video,iframe{max-width:100%!important;height:auto!important} a[data-ktele-media-link='1']{display:inline-block!important;visibility:visible!important;opacity:1!important;font-weight:600!important}";
+                    Array.from(document.querySelectorAll("a[href]")).forEach(function(anchor) {
+                        var text = (anchor.innerText || anchor.textContent || "").toLowerCase();
+                        var href = (anchor.getAttribute("href") || "").toLowerCase();
+                        if (/magnet:|\.torrent|\b(download|watch|play|stream|video|web[\s.-]?dl|hdrip|bluray|1080p|720p|2160p)\b/i.test(text + " " + href)) {
+                            anchor.setAttribute("data-ktele-media-link", "1");
+                        }
+                    });
+                })();
+            """.trimIndent()
+            view.evaluateJavascript(script, null)
+        }
+
         var bookmarks by remember(bookmarkPreferences) {
             mutableStateOf(
                 bookmarkPreferences.getStringSet("urls", emptySet())?.toList().orEmpty()
@@ -7033,6 +7978,11 @@ class MainActivity : ComponentActivity() {
                 ) {
                     urlText = fallbackUrl
                     browserStartUrl = fallbackUrl
+                    mediaOnlySiteKind = when { isTamilMvPage(fallbackUrl) -> "tamil"; isMovieRulzPage(fallbackUrl) -> "movierulz"; else -> "" }
+                    mediaOnlySiteSession = true
+                    mediaOnlySiteRequestMode.set(true)
+                    fullPageOverride = false
+                    linksPhotosOnly = mediaOnlySiteSession
                     browserHome = false
                     view?.loadUrl(fallbackUrl)
                     true
@@ -7051,7 +8001,7 @@ class MainActivity : ComponentActivity() {
             if (radioOnlyMode && !isAllowedMalayalamRadioUrl(trimmed)) return
 
             if (normalizeTorrentSource(trimmed) != null) {
-                showTorrentSource(trimmed)
+                playTorrentSource(trimmed)
                 return
             }
 
@@ -7075,6 +8025,11 @@ class MainActivity : ComponentActivity() {
 
             urlText = target
             browserStartUrl = target
+            mediaOnlySiteKind = when { isTamilMvPage(target) -> "tamil"; isMovieRulzPage(target) -> "movierulz"; else -> "" }
+            mediaOnlySiteSession = true
+            mediaOnlySiteRequestMode.set(true)
+            fullPageOverride = false
+            linksPhotosOnly = mediaOnlySiteSession
             browserHome = false
             view?.loadUrl(target)
         }
@@ -7104,16 +8059,6 @@ class MainActivity : ComponentActivity() {
             persistBookmarks(updated)
         }
 
-        LaunchedEffect(bookmarkPreferences) {
-            val saved = bookmarkPreferences.getStringSet("urls", emptySet()).orEmpty()
-            val defaultBookmarks = listOf(defaultMovieForumBookmark, defaultTamilMvHomeBookmark, defaultVideoSiteBookmark)
-            val missingBookmarks = defaultBookmarks.filterNot { it in saved }
-            if (missingBookmarks.isNotEmpty()) {
-                val updated = (saved.toList() + missingBookmarks).distinct()
-                bookmarks = updated
-                persistBookmarks(updated)
-            }
-        }
 
         BackHandler {
             val view = browserView
@@ -7143,6 +8088,7 @@ class MainActivity : ComponentActivity() {
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color(0xFF08080B))
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp)
             ) {
                 AppLogo(
@@ -7170,22 +8116,57 @@ class MainActivity : ComponentActivity() {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text("Quick links", style = MaterialTheme.typography.titleMedium)
                         Spacer(modifier = Modifier.height(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = { openUrl(defaultTamilMvHomeBookmark, null) },
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-                            ) { Text("1TamilMV", maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                            Button(
-                                onClick = { openUrl(defaultVideoSiteBookmark, null) },
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-                            ) { Text("5MovieRulz", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        Button(
+                            onClick = { openUrl(defaultVideoSiteBookmark, null) },
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                        ) { Text("5MovieRulz", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        languageCategoryLinks.chunked(2).forEachIndexed { index, rowLinks ->
+                            if (index > 0) Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                rowLinks.forEach { (language, url) ->
+                                    Button(
+                                        onClick = { openUrl(url, null) },
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                                    ) {
+                                        Text(language, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                                if (rowLinks.size == 1) Spacer(modifier = Modifier.weight(1f))
+                            }
                         }
                     }
                 }
                 Spacer(modifier = Modifier.height(16.dp))
 
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text("K-Stream categories", style = MaterialTheme.typography.titleMedium)
+                        Text("Movies and series", color = Color(0xFFB9C2D0), style = MaterialTheme.typography.bodySmall)
+                        Spacer(modifier = Modifier.height(10.dp))
+                        kStreamCatalogLinks.chunked(2).forEachIndexed { index, rowLinks ->
+                            if (index > 0) Spacer(modifier = Modifier.height(8.dp))
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                rowLinks.forEach { (label, catalogId) ->
+                                    Button(
+                                        onClick = { openStremioCatalog(catalogId, returnToBrowserHome = true) },
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
+                                    ) {
+                                        Text(label, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 12.sp)
+                                    }
+                                }
+                                if (rowLinks.size == 1) Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(16.dp))
                 Card(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             Row(
@@ -7260,6 +8241,7 @@ class MainActivity : ComponentActivity() {
                             Text("Bookmark")
                         }
                     }
+
                 }
 
                 if (pageError != null) {
@@ -7285,7 +8267,7 @@ class MainActivity : ComponentActivity() {
                 factory = { viewContext ->
                     WebView(viewContext).apply {
                         settings.javaScriptEnabled = true
-                        settings.javaScriptCanOpenWindowsAutomatically = true
+                        settings.javaScriptCanOpenWindowsAutomatically = false
                         settings.setSupportMultipleWindows(false)
                         settings.domStorageEnabled = true
                         settings.databaseEnabled = true
@@ -7302,18 +8284,30 @@ class MainActivity : ComponentActivity() {
                         val cookieManager = CookieManager.getInstance()
                         cookieManager.setAcceptCookie(true)
                         cookieManager.setAcceptThirdPartyCookies(this, true)
-                        webChromeClient = WebChromeClient()
+                        webChromeClient = object : WebChromeClient() {
+                            override fun onCreateWindow(
+                                view: WebView,
+                                isDialog: Boolean,
+                                isUserGesture: Boolean,
+                                resultMsg: android.os.Message
+                            ): Boolean = false
+                        }
                         addJavascriptInterface(object {
                             @JavascriptInterface
                             fun openTorrent(url: String) {
-                                runOnUiThread { showTorrentSource(url) }
+                                runOnUiThread { playTorrentSource(url) }
+                            }
+
+                            @JavascriptInterface
+                            fun playTorrent(url: String) {
+                                runOnUiThread { playTorrentSource(url) }
                             }
                         }, "KTeleTorrent")
                         setDownloadListener { url, _, contentDisposition, mimeType, _ ->
                             val isTorrentDownload =
                                 mimeType.equals("application/x-bittorrent", ignoreCase = true) ||
                                     contentDisposition?.contains(".torrent", ignoreCase = true) == true
-                            showTorrentSource(url, assumeTorrent = isTorrentDownload)
+                            if (isTorrentDownload) playTorrentSource(url, assumeTorrent = true) else showTorrentSource(url)
                         }
                         webViewClient = object : WebViewClient() {
                             // shouldInterceptRequest runs on a background thread, where
@@ -7336,6 +8330,15 @@ class MainActivity : ComponentActivity() {
 
                             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                                 currentPageUrl = url
+                                if (isTamilMvPage(url)) mediaOnlySiteKind = "tamil"
+                                else if (isMovieRulzPage(url)) mediaOnlySiteKind = "movierulz"
+                                if (isMediaOnlySitePage(url)) {
+                                    mediaOnlySiteSession = true
+                                    mediaOnlySiteRequestMode.set(true)
+                                    if (!fullPageOverride) linksPhotosOnly = true
+                                } else if (!mediaOnlySiteSession) {
+                                    linksPhotosOnly = false
+                                }
                                 pageError = null
                                 super.onPageStarted(view, url, favicon)
                             }
@@ -7367,9 +8370,17 @@ class MainActivity : ComponentActivity() {
                                 request: WebResourceRequest
                             ): Boolean {
                                 val url = request.url.toString()
+                                if (request.isForMainFrame && request.hasGesture() && !request.isRedirect) {
+                                    mediaOnlySiteRequestMode.set(true)
+                                }
+                                if (!mediaOnlySiteRequestMode.get() && (isBlockedAdRequest(url) || isSuspiciousAdLandingUrl(url))) return true
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+                                    request.isForMainFrame && !request.hasGesture() && !request.isRedirect &&
+                                    isCrossSiteMainFrameNavigation(currentPageUrl, url)
+                                ) return true
                                 if (radioOnlyMode && !isAllowedMalayalamRadioUrl(url)) return true
                                 if (normalizeTorrentSource(url) != null) {
-                                    showTorrentSource(url)
+                                    playTorrentSource(url)
                                     return true
                                 }
                                 if (handleSpecialUrl(url, view)) {
@@ -7383,9 +8394,10 @@ class MainActivity : ComponentActivity() {
                                 view: WebView,
                                 url: String
                             ): Boolean {
+                                if (!mediaOnlySiteRequestMode.get() && (isBlockedAdRequest(url) || isSuspiciousAdLandingUrl(url))) return true
                                 if (radioOnlyMode && !isAllowedMalayalamRadioUrl(url)) return true
                                 if (normalizeTorrentSource(url) != null) {
-                                    showTorrentSource(url)
+                                    playTorrentSource(url)
                                     return true
                                 }
                                 if (handleSpecialUrl(url, view)) {
@@ -7399,17 +8411,22 @@ class MainActivity : ComponentActivity() {
                                 request: WebResourceRequest
                             ): WebResourceResponse? {
                                 val url = request.url.toString()
-                                if (!isAutoEmbedUrl(currentPageUrl) &&
+                                if (!mediaOnlySiteRequestMode.get() && !isAutoEmbedUrl(currentPageUrl) &&
                                     !isAutoEmbedUrl(url) &&
-                                    isBlockedAdRequest(url)) {
+                                    (isBlockedAdRequest(url) || isSuspiciousAdLandingUrl(url))) {
                                     return WebResourceResponse(
                                         "text/plain",
                                         "UTF-8",
                                         ByteArrayInputStream(ByteArray(0))
                                     )
                                 }
-                                if (normalizeTorrentSource(url) != null) {
-                                    runOnUiThread { showTorrentSource(url) }
+                                if (request.isForMainFrame && normalizeTorrentSource(url) != null) {
+                                    runOnUiThread { playTorrentSource(url) }
+                                    return WebResourceResponse(
+                                        "text/plain",
+                                        "UTF-8",
+                                        ByteArrayInputStream(ByteArray(0))
+                                    )
                                 }
                                 return super.shouldInterceptRequest(view, request)
                             }
@@ -7419,7 +8436,7 @@ class MainActivity : ComponentActivity() {
                                 view: WebView,
                                 url: String
                             ): WebResourceResponse? {
-                                if (!isAutoEmbedUrl(currentPageUrl) &&
+                                if (!mediaOnlySiteRequestMode.get() && !isAutoEmbedUrl(currentPageUrl) &&
                                     !isAutoEmbedUrl(url) &&
                                     isBlockedAdRequest(url)) {
                                     return WebResourceResponse(
@@ -7437,9 +8454,13 @@ class MainActivity : ComponentActivity() {
                             ) {
                                 urlText = url
                                 view.evaluateJavascript(TORRENT_LINK_HOOK, null)
-                                if (!isAutoEmbedUrl(url)) {
-                                                    view.evaluateJavascript(AD_CLEANUP_HOOK, null)
-                                                }
+                                if (mediaOnlySiteSession) view.evaluateJavascript(LANGUAGE_CATEGORY_MENU_HOOK, null)
+                                if (!mediaOnlySiteRequestMode.get()) {
+                                    view.evaluateJavascript(POPUP_BLOCKER_HOOK, null)
+                                    view.evaluateJavascript(PROMOTIONAL_LANDING_BLOCK_HOOK, null)
+                                    if (linksPhotosOnly && mediaOnlySiteSession) applyLinksPhotosOnly(view)
+                                    if (!isAutoEmbedUrl(url)) view.evaluateJavascript(AD_CLEANUP_HOOK, null)
+                                }
                                 if (isAutoEmbedUrl(url)) {
                                     view.evaluateJavascript(AUTOEMBED_START_WATCHING_HOOK, null)
                                       view.evaluateJavascript(K_UNIVERSE_BRANDING_HOOK, null)
