@@ -8188,6 +8188,7 @@ class MainActivity : ComponentActivity() {
         var trackedDirectDownloads by remember(browserContext) {
             mutableStateOf(loadCompletedDirectMediaDownloads(browserContext))
         }
+        var browserView by remember { mutableStateOf<WebView?>(null) }
         fun offerWebMediaActions(rawUrl: String, title: String, contentDisposition: String = "", mimeType: String = "") {
             val error = directMediaPlayerUrlError(rawUrl)
             if (error != null) {
@@ -8247,7 +8248,7 @@ class MainActivity : ComponentActivity() {
         var pageLoading by remember(initialUrl) { mutableStateOf(true) }
         var browserStartUrl by remember(initialUrl) { mutableStateOf(initialUrl) }
         var browserHome by remember(initialUrl) { mutableStateOf(selectedBrowserUrl == null) }
-        var browserView by remember { mutableStateOf<WebView?>(null) }
+
         var linksPhotosOnly by remember(initialUrl) { mutableStateOf(false) }
         var mediaOnlySiteSession by remember(initialUrl) { mutableStateOf(isMediaOnlySitePage(initialUrl)) }
         val mediaOnlySiteRequestMode = remember(initialUrl) { java.util.concurrent.atomic.AtomicBoolean(true) }
