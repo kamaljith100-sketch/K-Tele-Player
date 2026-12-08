@@ -1319,6 +1319,70 @@ private fun enqueueMusicDownload(context: Context, song: KUniverseSong, streamUr
     }.getOrDefault(false)
 }
 
+private val DIRECT_MEDIA_EXTENSIONS = setOf("mp4", "m4v", "mkv", "webm", "mov", "avi", "3gp", "mp3", "m4a", "aac", "wav", "flac", "ogg", "opus")
+
+private fun directMediaUrlError(rawUrl: String): String? {
+    val value = rawUrl.trim()
+    if (value.isBlank()) return "Paste a direct media file URL first."
+    val uri = runCatching { Uri.parse(value) }.getOrNull() ?: return "The URL is invalid."
+    if (uri.scheme?.lowercase() !in setOf("http", "https")) return "Only direct HTTP/HTTPS media URLs are supported."
+    val extension = uri.lastPathSegment.orEmpty().substringAfterLast('.', "").lowercase()
+    if (extension !in DIRECT_MEDIA_EXTENSIONS) return "Use a direct .mp4, .mkv, .webm, or supported audio-file URL—not a webpage."
+    return null
+}
+
+private fun directMediaFileName(rawUrl: String): String {
+    val segment = runCatching { Uri.parse(rawUrl.trim()).lastPathSegment.orEmpty() }.getOrDefault("")
+    return Uri.decode(segment).replace(Regex("[^A-Za-z0-9._ -]"), "_").trim().ifBlank { "media-file" }
+}
+
+private fun directMediaMimeType(rawUrl: String): String {
+    val extension = Uri.parse(rawUrl.trim()).lastPathSegment.orEmpty().substringAfterLast('.', "").lowercase()
+    return when (extension) {
+        "mp4", "m4v" -> "video/mp4"
+        "mkv" -> "video/x-matroska"
+        "webm" -> "video/webm"
+        "mov" -> "video/quicktime"
+        "avi" -> "video/x-msvideo"
+        "3gp" -> "video/3gpp"
+        "mp3" -> "audio/mpeg"
+        "m4a" -> "audio/mp4"
+        "aac" -> "audio/aac"
+        "wav" -> "audio/wav"
+        "flac" -> "audio/flac"
+        "ogg", "opus" -> "audio/ogg"
+        else -> "application/octet-stream"
+    }
+}
+
+private fun enqueueDirectMediaDownload(context: Context, rawUrl: String): Long? {
+    if (directMediaUrlError(rawUrl) != null) return null
+    val uri = Uri.parse(rawUrl.trim())
+    val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager ?: return null
+    val request = runCatching {
+        DownloadManager.Request(uri)
+            .setTitle(directMediaFileName(rawUrl))
+            .setDescription("Downloading authorized media")
+            .setMimeType(directMediaMimeType(rawUrl))
+            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            .setAllowedOverMetered(true)
+            .setAllowedOverRoaming(false)
+            .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "K-Tele/${directMediaFileName(rawUrl)}")
+    }.getOrNull() ?: return null
+    return runCatching { manager.enqueue(request) }.getOrNull()
+}
+
+private fun openDirectMediaPlayer(context: Context, rawUrl: String): Boolean {
+    if (directMediaUrlError(rawUrl) != null) return false
+    val value = rawUrl.trim()
+    return runCatching {
+        TorrentVlcSession.openDirect(value, directMediaFileName(value))
+        val intent = Intent(context, TorrentVlcPlayerActivity::class.java)
+        if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+    }.isSuccess
+}
+
 private fun copyMusicDownloadLink(context: Context, song: KUniverseSong, streamUrl: String): Boolean {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager ?: return false
     clipboard.setPrimaryClip(android.content.ClipData.newPlainText("${song.title} download link", streamUrl))
@@ -7892,6 +7956,8 @@ class MainActivity : ComponentActivity() {
         fun isMediaOnlySitePage(rawUrl: String): Boolean = isTamilMvPage(rawUrl) || isMovieRulzPage(rawUrl)
         var urlText by remember(initialUrl) { mutableStateOf(initialUrl) }
         var searchQuery by remember { mutableStateOf("") }
+        var directMediaUrl by remember { mutableStateOf("") }
+        var directMediaMessage by remember { mutableStateOf("") }
         var pageError by remember(initialUrl) { mutableStateOf<String?>(null) }
         var pageLoading by remember(initialUrl) { mutableStateOf(true) }
         var browserStartUrl by remember(initialUrl) { mutableStateOf(initialUrl) }
@@ -8109,6 +8175,47 @@ class MainActivity : ComponentActivity() {
                             ) {
                                 Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text("Direct media", style = MaterialTheme.typography.titleMedium)
+                        Text("Use a direct media-file URL you own or are licensed to use.", color = Color(0xFFB9C2D0), style = MaterialTheme.typography.bodySmall)
+                        Spacer(modifier = Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = directMediaUrl,
+                            onValueChange = { directMediaUrl = it; directMediaMessage = "" },
+                            label = { Text("Direct media URL") },
+                            placeholder = { Text("https://media.example/video.mp4") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri, imeAction = ImeAction.Done),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (directMediaMessage.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(directMediaMessage, color = Color(0xFFB9C2D0), style = MaterialTheme.typography.bodySmall)
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = {
+                                    val error = directMediaUrlError(directMediaUrl)
+                                    if (error != null) directMediaMessage = error
+                                    else directMediaMessage = if (openDirectMediaPlayer(browserContext, directMediaUrl)) "Opening in the in-app VLC player…" else "Could not open the VLC player."
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Watch") }
+                            Button(
+                                onClick = {
+                                    val error = directMediaUrlError(directMediaUrl)
+                                    if (error != null) directMediaMessage = error
+                                    else directMediaMessage = if (enqueueDirectMediaDownload(browserContext, directMediaUrl) != null) "Download started. Check Android notifications." else "Could not start the download."
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Download") }
                         }
                     }
                 }

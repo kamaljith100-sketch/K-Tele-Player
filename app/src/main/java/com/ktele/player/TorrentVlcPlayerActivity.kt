@@ -379,7 +379,9 @@ class TorrentVlcPlayerActivity : Activity() {
             val telegramFileId = TorrentVlcSession.telegramFileId
             val telegramFetch = TorrentVlcSession.telegramFetch
             val currentSize = TorrentVlcSession.size
+            val directMediaUrl = TorrentVlcSession.directUrl
             val url = when {
+                !directMediaUrl.isNullOrBlank() -> directMediaUrl
                 currentTorrent != null && videoFile?.isFile == true -> {
                     val size = currentSize.takeIf { it > 0L } ?: videoFile.length()
                     val server = TorrentVlcStreamServer(currentTorrent, videoFile, size)
@@ -526,8 +528,15 @@ internal object TorrentVlcSession {
     @Volatile var telegramFileId: Int? = null
     @Volatile var telegramFetch: ((TdApi.Function<*>) -> TdApi.Object?)? = null
     @Volatile var size: Long = 0L
+    @Volatile var directUrl: String? = null
     @Volatile var title: String = ""
     @Volatile var stopTorrent: (() -> Unit)? = null
+
+    fun openDirect(url: String, videoTitle: String) {
+        clearFields()
+        directUrl = url
+        title = videoTitle
+    }
 
     fun open(source: Torrent, file: File, fileSize: Long, videoTitle: String, onStop: () -> Unit) {
         clearFields()
@@ -554,6 +563,7 @@ internal object TorrentVlcSession {
         telegramFileId = null
         telegramFetch = null
         size = 0L
+        directUrl = null
         title = ""
         stopTorrent = null
     }
