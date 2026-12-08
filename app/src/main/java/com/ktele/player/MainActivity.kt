@@ -2469,6 +2469,70 @@ class TorrentDataSource(
         }
     }
 }
+private const val DVDPLAY_BRANDING_HOOK = """
+(function() {
+    var host = location.hostname.toLowerCase();
+    if (host !== "dvdplay.support" && !host.endsWith(".dvdplay.support")) return;
+    if (window.__kteleDvdplayBranding) return;
+    window.__kteleDvdplayBranding = true;
+    var logoUrl = "file:///android_res/drawable/k_universe_emblem.png";
+    function brandPattern() { return new RegExp("DVD[ ._-]*Play(?:[ ._-]*(?:Support|Expert))?", "ig"); }
+    function replaceText(node) {
+        if (!node || node.nodeType !== Node.TEXT_NODE || !node.parentNode) return;
+        var parent = node.parentElement;
+        if (!parent || /^(SCRIPT|STYLE|NOSCRIPT|SVG|TEXTAREA|INPUT)$/.test(parent.tagName)) return;
+        var value = node.nodeValue || "";
+        var pattern = brandPattern();
+        if (!pattern.test(value)) return;
+        pattern.lastIndex = 0;
+        var fragment = document.createDocumentFragment();
+        var last = 0;
+        var match;
+        while ((match = pattern.exec(value)) !== null) {
+            if (match.index > last) fragment.appendChild(document.createTextNode(value.slice(last, match.index)));
+            var image = document.createElement("img");
+            image.src = logoUrl;
+            image.alt = "K Universe";
+            image.title = "K Universe";
+            image.setAttribute("data-k-universe-rebrand", "true");
+            image.style.cssText = "display:inline-block;height:28px;max-width:112px;object-fit:contain;vertical-align:middle";
+            fragment.appendChild(image);
+            last = pattern.lastIndex;
+        }
+        if (last < value.length) fragment.appendChild(document.createTextNode(value.slice(last)));
+        node.parentNode.replaceChild(fragment, node);
+    }
+    function scan(root) {
+        if (!root) return;
+        if (root.nodeType === Node.TEXT_NODE) { replaceText(root); return; }
+        if (root.querySelectorAll) {
+            root.querySelectorAll("img[src], [alt], [title], [aria-label]").forEach(function(el) {
+                ["src", "alt", "title", "aria-label"].forEach(function(attr) {
+                    var value = el.getAttribute(attr);
+                    if (value && brandPattern().test(value)) {
+                        if (el.tagName === "IMG" && attr === "src") el.setAttribute(attr, logoUrl);
+                        else el.setAttribute(attr, "K Universe");
+                    }
+                });
+            });
+        }
+        var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        var textNodes = [];
+        while (walker.nextNode()) textNodes.push(walker.currentNode);
+        textNodes.forEach(replaceText);
+    }
+    var root = document.body || document.documentElement;
+    scan(root);
+    if (document.title && brandPattern().test(document.title)) document.title = document.title.replace(brandPattern(), "K Universe");
+    new MutationObserver(function(records) {
+        records.forEach(function(record) {
+            if (record.type === "characterData") scan(record.target);
+            record.addedNodes && record.addedNodes.forEach(scan);
+        });
+    }).observe(root, {subtree:true, childList:true, characterData:true});
+})();
+"""
+
 private const val WEB_DOWNLOAD_CHOICE_HOOK = """
 (function() {
     if (window.__kteleWebDownloadChoice) return;
@@ -8992,6 +9056,7 @@ class MainActivity : ComponentActivity() {
                                 pageLoading = false
                                 view.evaluateJavascript(TORRENT_LINK_HOOK, null)
                                 view.evaluateJavascript(WEB_DOWNLOAD_CHOICE_HOOK, null)
+                                view.evaluateJavascript(DVDPLAY_BRANDING_HOOK, null)
                                 if (mediaOnlySiteSession) view.evaluateJavascript(LANGUAGE_CATEGORY_MENU_HOOK, null)
                                 if (!mediaOnlySiteRequestMode.get()) {
                                     view.evaluateJavascript(POPUP_BLOCKER_HOOK, null)
