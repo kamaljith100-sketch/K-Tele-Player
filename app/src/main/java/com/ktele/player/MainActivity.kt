@@ -1320,14 +1320,19 @@ private fun enqueueMusicDownload(context: Context, song: KUniverseSong, streamUr
 }
 
 private val DIRECT_MEDIA_EXTENSIONS = setOf("mp4", "m4v", "mkv", "webm", "mov", "avi", "3gp", "mp3", "m4a", "aac", "wav", "flac", "ogg", "opus")
+private val DIRECT_IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "avif", "heic")
 
-private fun directMediaUrlError(rawUrl: String): String? {
+private fun directMediaUrlError(rawUrl: String, includeImages: Boolean = false): String? {
     val value = rawUrl.trim()
     if (value.isBlank()) return "Paste a direct media file URL first."
     val uri = runCatching { Uri.parse(value) }.getOrNull() ?: return "The URL is invalid."
     if (uri.scheme?.lowercase() !in setOf("http", "https")) return "Only direct HTTP/HTTPS media URLs are supported."
     val extension = uri.lastPathSegment.orEmpty().substringAfterLast('.', "").lowercase()
-    if (extension !in DIRECT_MEDIA_EXTENSIONS) return "Use a direct .mp4, .mkv, .webm, or supported audio-file URL—not a webpage."
+    val allowedExtensions = if (includeImages) DIRECT_MEDIA_EXTENSIONS + DIRECT_IMAGE_EXTENSIONS else DIRECT_MEDIA_EXTENSIONS
+    if (extension !in allowedExtensions) {
+        return if (includeImages) "Use a direct video, audio, or image file URL—not a webpage."
+        else "Use a direct video/audio file URL—not a webpage."
+    }
     return null
 }
 
@@ -1351,14 +1356,23 @@ private fun directMediaMimeType(rawUrl: String): String {
         "wav" -> "audio/wav"
         "flac" -> "audio/flac"
         "ogg", "opus" -> "audio/ogg"
+        "jpg", "jpeg" -> "image/jpeg"
+        "png" -> "image/png"
+        "gif" -> "image/gif"
+        "webp" -> "image/webp"
+        "bmp" -> "image/bmp"
+        "avif" -> "image/avif"
+        "heic" -> "image/heic"
         else -> "application/octet-stream"
     }
 }
 
 private fun enqueueDirectMediaDownload(context: Context, rawUrl: String): Long? {
-    if (directMediaUrlError(rawUrl) != null) return null
+    if (directMediaUrlError(rawUrl, includeImages = true) != null) return null
     val uri = Uri.parse(rawUrl.trim())
     val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager ?: return null
+    val extension = uri.lastPathSegment.orEmpty().substringAfterLast('.', "").lowercase()
+    val publicDirectory = if (extension in DIRECT_IMAGE_EXTENSIONS) Environment.DIRECTORY_PICTURES else Environment.DIRECTORY_DOWNLOADS
     val request = runCatching {
         DownloadManager.Request(uri)
             .setTitle(directMediaFileName(rawUrl))
@@ -1367,7 +1381,7 @@ private fun enqueueDirectMediaDownload(context: Context, rawUrl: String): Long? 
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             .setAllowedOverMetered(true)
             .setAllowedOverRoaming(false)
-            .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "K-Tele/${directMediaFileName(rawUrl)}")
+            .setDestinationInExternalPublicDir(publicDirectory, "K-Tele/${directMediaFileName(rawUrl)}")
     }.getOrNull() ?: return null
     return runCatching { manager.enqueue(request) }.getOrNull()
 }
@@ -8183,7 +8197,7 @@ class MainActivity : ComponentActivity() {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text("Direct media", style = MaterialTheme.typography.titleMedium)
-                        Text("Use a direct media-file URL you own or are licensed to use.", color = Color(0xFFB9C2D0), style = MaterialTheme.typography.bodySmall)
+                        Text("Use a direct video, audio, or image URL you own or are licensed to use.", color = Color(0xFFB9C2D0), style = MaterialTheme.typography.bodySmall)
                         Spacer(modifier = Modifier.height(10.dp))
                         OutlinedTextField(
                             value = directMediaUrl,
@@ -8210,7 +8224,7 @@ class MainActivity : ComponentActivity() {
                             ) { Text("Watch") }
                             Button(
                                 onClick = {
-                                    val error = directMediaUrlError(directMediaUrl)
+                                    val error = directMediaUrlError(directMediaUrl, includeImages = true)
                                     if (error != null) directMediaMessage = error
                                     else directMediaMessage = if (enqueueDirectMediaDownload(browserContext, directMediaUrl) != null) "Download started. Check Android notifications." else "Could not start the download."
                                 },
