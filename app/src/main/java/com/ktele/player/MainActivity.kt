@@ -1473,6 +1473,28 @@ private fun openDownloadedDirectMedia(context: Context, download: TrackedDirectM
     return runCatching { context.startActivity(chooser) }.isSuccess
 }
 
+private fun enqueueWebMediaDownload(context: Context, rawUrl: String, contentDisposition: String, mimeType: String): Long? {
+    if (directMediaPlayerUrlError(rawUrl) != null) return null
+    val uri = Uri.parse(rawUrl.trim())
+    val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager ?: return null
+    val guessedName = android.webkit.URLUtil.guessFileName(rawUrl, contentDisposition, mimeType)
+    val fileName = guessedName.substringAfterLast('/').substringAfterLast('\')
+        .replace(Regex("[^A-Za-z0-9._ -]"), "_")
+        .take(140)
+        .ifBlank { "download" }
+    val request = runCatching {
+        DownloadManager.Request(uri)
+            .setTitle(fileName)
+            .setDescription("Downloading from website")
+            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            .setAllowedOverMetered(true)
+            .setAllowedOverRoaming(false)
+            .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "K-Tele/$fileName")
+            .also { if (mimeType.isNotBlank()) it.setMimeType(mimeType) }
+    }.getOrNull() ?: return null
+    return runCatching { manager.enqueue(request) }.getOrNull()
+}
+
 private fun openDirectMediaPlayer(context: Context, rawUrl: String): Boolean {
     if (directMediaPlayerUrlError(rawUrl) != null) return false
     val value = rawUrl.trim()
@@ -8106,6 +8128,36 @@ class MainActivity : ComponentActivity() {
         var trackedDirectDownloads by remember(browserContext) {
             mutableStateOf(loadCompletedDirectMediaDownloads(browserContext))
         }
+        fun offerWebMediaActions(rawUrl: String, title: String, contentDisposition: String = "", mimeType: String = "") {
+            val error = directMediaPlayerUrlError(rawUrl)
+            if (error != null) {
+                Toast.makeText(browserContext, error, Toast.LENGTH_LONG).show()
+                return
+            }
+            val guessedName = android.webkit.URLUtil.guessFileName(rawUrl, contentDisposition, mimeType)
+            val shownTitle = title.takeIf { it.isNotBlank() && !it.equals("download", true) } ?: guessedName
+            android.app.AlertDialog.Builder(browserContext)
+                .setTitle(shownTitle)
+                .setMessage("Play this link in K-Tele or download it for later?")
+                .setPositiveButton("Play in app") { _, _ ->
+                    if (!openDirectMediaPlayer(browserContext, rawUrl)) {
+                        Toast.makeText(browserContext, "Could not open the in-app player.", Toast.LENGTH_LONG).show()
+                    }
+                }
+                .setNegativeButton("Download") { _, _ ->
+                    val id = enqueueWebMediaDownload(browserContext, rawUrl, contentDisposition, mimeType)
+                    if (id != null) {
+                        rememberDirectMediaDownload(browserContext, id)
+                        trackedDirectDownloads = loadCompletedDirectMediaDownloads(browserContext)
+                        Toast.makeText(browserContext, "Download started.", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(browserContext, "Could not start the download.", Toast.LENGTH_LONG).show()
+                    }
+                }
+                .setNeutralButton("Cancel", null)
+                .show()
+        }
+
         val localMediaPicker = rememberLauncherForActivityResult(
             contract = ActivityResultContracts.OpenDocument()
         ) { uri ->
@@ -8678,12 +8730,17 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             }
+
+                            @JavascriptInterface
+                            fun showWebMediaActions(url: String, title: String) {
+                                runOnUiThread { offerWebMediaActions(url, title) }
+                            }
                         }, "KTeleTorrent")
                         setDownloadListener { url, _, contentDisposition, mimeType, _ ->
                             val isTorrentDownload =
                                 mimeType.equals("application/x-bittorrent", ignoreCase = true) ||
                                     contentDisposition?.contains(".torrent", ignoreCase = true) == true
-                            if (isTorrentDownload) playTorrentSource(url, assumeTorrent = true) else showTorrentSource(url)
+                            if (isTorrentDownload) playTorrentSource(url, assumeTorrent = true) else offerWebMediaActions(url, contentDisposition.orEmpty(), contentDisposition.orEmpty(), mimeType.orEmpty())
                         }
                         webViewClient = object : WebViewClient() {
                             // shouldInterceptRequest runs on a background thread, where
