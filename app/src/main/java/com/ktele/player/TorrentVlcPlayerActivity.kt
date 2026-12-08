@@ -92,6 +92,11 @@ class TorrentVlcPlayerActivity : Activity() {
             addOption(":freetype-color=${subtitleColorValues[subtitleColorName] ?: "16777215"}")
             addOption(":freetype-outline-color=0")
             addOption(":freetype-outline-thickness=3")
+            val referer = TorrentVlcSession.directReferer
+            val userAgent = TorrentVlcSession.directUserAgent
+            if (referer.isNotBlank()) addOption(":http-referrer=${referer}")
+            if (userAgent.isNotBlank()) addOption(":http-user-agent=${userAgent}")
+            if (url.startsWith("http://", true) || url.startsWith("https://", true)) addOption(":network-caching=5000")
         }
 
     private fun applyVideoAspect(mp: MediaPlayer) {
@@ -121,7 +126,7 @@ class TorrentVlcPlayerActivity : Activity() {
         runCatching { libVlc?.release() }
 
         val vlc = LibVLC(this, arrayListOf(
-            "--network-caching=3000",
+            "--network-caching=5000",
             "--file-caching=2000",
             "--avcodec-hw=any",
             "--freetype-color=${subtitleColorValues[subtitleColorName] ?: "16777215"}",
@@ -529,12 +534,16 @@ internal object TorrentVlcSession {
     @Volatile var telegramFetch: ((TdApi.Function<*>) -> TdApi.Object?)? = null
     @Volatile var size: Long = 0L
     @Volatile var directUrl: String? = null
+    @Volatile var directReferer: String = ""
+    @Volatile var directUserAgent: String = ""
     @Volatile var title: String = ""
     @Volatile var stopTorrent: (() -> Unit)? = null
 
-    fun openDirect(url: String, videoTitle: String) {
+    fun openDirect(url: String, videoTitle: String, referer: String = "", userAgent: String = "") {
         clearFields()
         directUrl = url
+        directReferer = referer
+        directUserAgent = userAgent
         title = videoTitle
     }
 
@@ -564,6 +573,8 @@ internal object TorrentVlcSession {
         telegramFetch = null
         size = 0L
         directUrl = null
+        directReferer = ""
+        directUserAgent = ""
         title = ""
         stopTorrent = null
     }
