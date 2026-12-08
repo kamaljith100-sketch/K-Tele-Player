@@ -1478,7 +1478,7 @@ private fun enqueueWebMediaDownload(context: Context, rawUrl: String, contentDis
     val uri = Uri.parse(rawUrl.trim())
     val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager ?: return null
     val guessedName = android.webkit.URLUtil.guessFileName(rawUrl, contentDisposition, mimeType)
-    val fileName = guessedName.substringAfterLast('/').substringAfterLast('\')
+    val fileName = guessedName.substringAfterLast('/')
         .replace(Regex("[^A-Za-z0-9._ -]"), "_")
         .take(140)
         .ifBlank { "download" }
