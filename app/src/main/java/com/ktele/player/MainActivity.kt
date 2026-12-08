@@ -2590,7 +2590,7 @@ private const val WEB_DOWNLOAD_CHOICE_HOOK = """
         event.stopImmediatePropagation();
         var bridge = window.KTeleTorrent;
         if (bridge && typeof bridge.showWebMediaActions === "function") {
-            bridge.showWebMediaActions(target.href, label);
+            bridge.showWebMediaActions(target.href, label, true);
         }
     }, true);
 })();
@@ -8960,8 +8960,8 @@ class MainActivity : ComponentActivity() {
                             }
 
                             @JavascriptInterface
-                            fun showWebMediaActions(url: String, title: String) {
-                                runOnUiThread { offerWebMediaActions(url, title) }
+                            fun showWebMediaActions(url: String, title: String, forcePlay: Boolean) {
+                                runOnUiThread { offerWebMediaActions(url, title, forcePlay = forcePlay) }
                             }
                         }, "KTeleTorrent")
                         setDownloadListener { url, _, contentDisposition, mimeType, _ ->
