@@ -8397,21 +8397,27 @@ class MainActivity : ComponentActivity() {
         }
 
 
-        BackHandler {
+        fun goBrowserHome() {
+            browserView?.stopLoading()
+            browserView?.destroy()
+            browserView = null
+            browserHome = true
+            urlText = initialUrl
+        }
+
+        fun goBrowserBack() {
             val view = browserView
             if (view?.canGoBack() == true) {
                 view.goBack()
             } else if (!browserHome) {
-                view?.stopLoading()
-                view?.destroy()
-                browserView = null
-                browserHome = true
-                urlText = initialUrl
+                goBrowserHome()
             } else {
                 selectedBrowserUrl = null
                 openMediaHub()
             }
         }
+
+        BackHandler { goBrowserBack() }
 
         DisposableEffect(Unit) {
             onDispose {
@@ -8428,6 +8434,12 @@ class MainActivity : ComponentActivity() {
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp)
             ) {
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    AppLogo(modifier = Modifier.size(36.dp))
+                    Spacer(modifier = Modifier.weight(1f))
+                    TextButton(onClick = { goBrowserBack() }) { Text("Back") }
+                    TextButton(onClick = { goBrowserHome() }) { Text("Home") }
+                }
                 AppLogo(
                     modifier = Modifier
                         .size(96.dp)
@@ -8691,7 +8703,9 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    AppLogo(modifier = Modifier.size(36.dp))
+                    AppLogo(modifier = Modifier.size(36.dp).clickable { goBrowserHome() })
+                    TextButton(onClick = { goBrowserBack() }) { Text("Back") }
+                    TextButton(onClick = { goBrowserHome() }) { Text("Home") }
                     Spacer(modifier = Modifier.weight(1f))
                     if (currentIsBookmarked) {
                         TextButton(onClick = { deleteBookmark(currentBookmark) }) {
