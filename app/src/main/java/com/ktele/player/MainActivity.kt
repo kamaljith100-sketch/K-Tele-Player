@@ -6606,6 +6606,27 @@ class MainActivity : ComponentActivity() {
                 }
             )
 
+            Spacer(modifier = Modifier.height(20.dp))
+            Text("Movie links", color = Color.White, fontSize = 22.sp)
+            Spacer(modifier = Modifier.height(10.dp))
+            val movieLinks = listOf(
+                "Malayalam Movies" to "https://dvdplay.support/Malayalam-full-movies-download/",
+                "Malayalam 2026" to "https://dvdplay.support/Malayalam_2026.html",
+                "Tamil Movies" to "https://dvdplay.support/Tamil-full-movies-download/",
+                "Hindi Movies" to "https://dvdplay.support/Hindi-full-movies-download/",
+                "English Movies" to "https://dvdplay.support/English-full-movies-download/",
+                "Telugu Movies" to "https://dvdplay.support/Telugu-full-movies-download/",
+                "Kannada Movies" to "https://dvdplay.support/Kannada-full-movies-download/"
+            )
+            movieLinks.forEach { (label, url) ->
+                Button(
+                    onClick = { openMovieSite(url) },
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                ) {
+                    Text(label)
+                }
+            }
+
         }
     }
 
