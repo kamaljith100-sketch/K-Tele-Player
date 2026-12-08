@@ -2475,82 +2475,87 @@ private const val DVDPLAY_BRANDING_HOOK = """
     if (host !== "dvdplay.support" && !host.endsWith(".dvdplay.support")) return;
     if (window.__kteleDvdplayBranding) return;
     window.__kteleDvdplayBranding = true;
-    var themeStyle = document.getElementById("ktele-kuniverse-theme");
-    if (!themeStyle) {
-        themeStyle = document.createElement("style");
-        themeStyle.id = "ktele-kuniverse-theme";
-        themeStyle.textContent = [
-            ':root{color-scheme:dark;--ku-bg:#080d18;--ku-panel:#131d2c;--ku-cyan:#47dff1;--ku-violet:#9d7aff;--ku-gold:#ffc857}',
-            'html,body{background-color:var(--ku-bg)!important;color:#edf5ff!important}',
-            'body{background-image:radial-gradient(ellipse at 15% 0%,rgba(71,223,241,.12),transparent 45%),radial-gradient(ellipse at 90% 15%,rgba(157,122,255,.13),transparent 42%),linear-gradient(160deg,#080d18,#0c1424 60%,#101728)!important}',
-            'header,.site-header,.navbar,nav{background:linear-gradient(100deg,#111b2d,#1b1d38)!important;color:#f6f8ff!important;border-bottom:1px solid rgba(71,223,241,.45)!important;box-shadow:0 6px 20px rgba(0,0,0,.32)!important}',
-            'footer,.site-footer,[class*="footer"]{background:linear-gradient(100deg,#111a2a,#201b3a)!important;color:#dce7f6!important;border-top:1px solid rgba(71,223,241,.35)!important}',
-            'main,.main,.content,.page,.container,#main{background-color:transparent!important;color:#edf5ff!important}',
-            'h1,h2,h3,h4{color:#f4f7ff!important}',
-            'a{color:#69e4f3!important}',
-            '[class*="card"],[class*="movie"],[class*="item"],article,.download-box,.details-box{background:linear-gradient(145deg,rgba(23,36,54,.96),rgba(13,21,36,.98))!important;color:#edf5ff!important;border:1px solid rgba(71,223,241,.2)!important;border-radius:15px!important;box-shadow:0 10px 26px rgba(0,0,0,.24)!important}',
-            '.breadcrumb,[class*="breadcrumb"]{background:rgba(19,29,44,.86)!important;color:#dce7f6!important;border:1px solid rgba(157,122,255,.25)!important;border-radius:12px!important}',
-            '.hero,.banner,[class*="collection"],[class*="banner"]{background:linear-gradient(110deg,rgba(18,38,54,.98),rgba(35,26,62,.96))!important;color:#f4f7ff!important;border-color:rgba(71,223,241,.48)!important;border-radius:18px!important}',
-            'button,.btn,a.btn,input[type="button"],input[type="submit"],[class*="button"]{background:linear-gradient(105deg,#37d5ec,#8f73f4)!important;color:#081321!important;border:0!important;border-radius:12px!important;box-shadow:0 5px 16px rgba(71,223,241,.2)!important}',
-            'img[data-k-universe-rebrand="true"]{height:32px!important;max-width:120px!important;object-fit:contain!important;vertical-align:middle!important}',
-            '::selection{background:#47dff1;color:#081321}'
-        ].join("\n");
-        (document.head || document.documentElement).appendChild(themeStyle);
-    }
-
     var logoUrl = "file:///android_res/drawable/k_universe_emblem.png";
-    function brandPattern() { return new RegExp("DVD[ ._-]*Play(?:[ ._-]*(?:Support|Expert))?", "ig"); }
+    var css = [
+        ':root{color-scheme:light;--ku-bg:#f4efff;--ku-purple:#55258d;--ku-violet:#8b43cf;--ku-gold:#efb94c;--ku-text:#241533}',
+        'html,body{background-color:#f4efff!important;color:#241533!important}',
+        'body{background-image:radial-gradient(ellipse at 12% 0%,rgba(194,155,255,.28),transparent 44%),radial-gradient(ellipse at 92% 12%,rgba(255,214,142,.2),transparent 38%),linear-gradient(160deg,#fbf8ff,#eee6fb 62%,#f8f0ff)!important}',
+        'header,.site-header,.navbar,nav{background:linear-gradient(100deg,#351253,#63308e)!important;color:#fff!important;border-bottom:3px solid #efb94c!important;box-shadow:0 7px 22px rgba(45,17,72,.22)!important}',
+        'footer,.site-footer,[class*="footer"]{background:linear-gradient(100deg,#351253,#63308e)!important;color:#fff!important;border-top:3px solid #efb94c!important}',
+        'main,.main,.content,.page,.container,#main{background-color:transparent!important;color:#241533!important}',
+        'h1,h2,h3,h4{color:#48216e!important}',
+        'a{color:#63349b!important}',
+        '[class*="card"],[class*="movie"],[class*="item"],article,.download-box,.details-box{background:linear-gradient(145deg,#fffaff,#f1e9fb)!important;color:#241533!important;border:1px solid rgba(104,53,153,.22)!important;border-radius:16px!important;box-shadow:0 10px 28px rgba(53,18,83,.12)!important}',
+        '.breadcrumb,[class*="breadcrumb"]{background:#f1e8fb!important;color:#48216e!important;border:1px solid rgba(104,53,153,.24)!important;border-radius:12px!important}',
+        '.hero,.banner,[class*="collection"],[class*="banner"]{background:linear-gradient(110deg,#fff8e9,#eee1ff)!important;color:#48216e!important;border-color:#c29be9!important;border-radius:18px!important}',
+        'button,.btn,a.btn,input[type="button"],input[type="submit"],[class*="button"]{background:linear-gradient(105deg,#63349b,#a44bc0)!important;color:#fff!important;border:0!important;border-radius:13px!important;box-shadow:0 5px 16px rgba(99,52,155,.22)!important}',
+        'img[data-k-universe-rebrand="true"]{height:34px!important;max-width:124px!important;object-fit:contain!important;vertical-align:middle!important}',
+        '::selection{background:#efb94c;color:#241533}'
+    ].join(String.fromCharCode(10));
+    var style = document.getElementById("ktele-kuniverse-theme");
+    if (!style) { style = document.createElement("style"); style.id = "ktele-kuniverse-theme"; (document.head || document.documentElement).appendChild(style); }
+    style.textContent = css;
+    function brandPattern(global) { return new RegExp("DVD[ ._-]*Play(?:[ ._-]*(?:Support|Expert))?", global ? "ig" : "i"); }
+    function logoNode() {
+        var img = document.createElement("img"); img.src = logoUrl; img.alt = "K Universe"; img.title = "K Universe";
+        img.setAttribute("data-k-universe-rebrand", "true");
+        img.style.cssText = "display:inline-block;height:34px;max-width:124px;object-fit:contain;vertical-align:middle";
+        return img;
+    }
     function replaceText(node) {
         if (!node || node.nodeType !== Node.TEXT_NODE || !node.parentNode) return;
         var parent = node.parentElement;
         if (!parent || /^(SCRIPT|STYLE|NOSCRIPT|SVG|TEXTAREA|INPUT)$/.test(parent.tagName)) return;
-        var value = node.nodeValue || "";
-        var pattern = brandPattern();
+        var value = node.nodeValue || "", pattern = brandPattern(true);
         if (!pattern.test(value)) return;
         pattern.lastIndex = 0;
-        var fragment = document.createDocumentFragment();
-        var last = 0;
-        var match;
+        var fragment = document.createDocumentFragment(), last = 0, match;
         while ((match = pattern.exec(value)) !== null) {
             if (match.index > last) fragment.appendChild(document.createTextNode(value.slice(last, match.index)));
-            var image = document.createElement("img");
-            image.src = logoUrl;
-            image.alt = "K Universe";
-            image.title = "K Universe";
-            image.setAttribute("data-k-universe-rebrand", "true");
-            image.style.cssText = "display:inline-block;height:28px;max-width:112px;object-fit:contain;vertical-align:middle";
-            fragment.appendChild(image);
-            last = pattern.lastIndex;
+            fragment.appendChild(logoNode()); last = pattern.lastIndex;
         }
         if (last < value.length) fragment.appendChild(document.createTextNode(value.slice(last)));
         node.parentNode.replaceChild(fragment, node);
     }
+    function replaceBrandContainer(el) {
+        if (!el || el.nodeType !== Node.ELEMENT_NODE || el.querySelector("[data-k-universe-rebrand=true]")) return;
+        var value = el.textContent || "", match = brandPattern(false).exec(value);
+        if (!match) return;
+        var remainder = value.slice(0, match.index) + value.slice(match.index + match[0].length);
+        if (/[a-z0-9]/i.test(remainder)) return;
+        var fragment = document.createDocumentFragment();
+        if (match.index) fragment.appendChild(document.createTextNode(value.slice(0, match.index)));
+        fragment.appendChild(logoNode());
+        var after = value.slice(match.index + match[0].length);
+        if (after) fragment.appendChild(document.createTextNode(after));
+        while (el.firstChild) el.removeChild(el.firstChild);
+        el.appendChild(fragment);
+    }
     function scan(root) {
         if (!root) return;
         if (root.nodeType === Node.TEXT_NODE) { replaceText(root); return; }
-        if (root.querySelectorAll) {
-            root.querySelectorAll("img[src], [alt], [title], [aria-label]").forEach(function(el) {
-                ["src", "alt", "title", "aria-label"].forEach(function(attr) {
-                    var value = el.getAttribute(attr);
-                    if (value && brandPattern().test(value)) {
-                        if (el.tagName === "IMG" && attr === "src") el.setAttribute(attr, logoUrl);
-                        else el.setAttribute(attr, "K Universe");
-                    }
-                });
+        if (!root.querySelectorAll) return;
+        root.querySelectorAll("header,footer,a,span,div,small,p,h1,h2,h3,strong").forEach(replaceBrandContainer);
+        var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), nodes = [];
+        while (walker.nextNode()) nodes.push(walker.currentNode);
+        nodes.forEach(replaceText);
+        root.querySelectorAll("img[src], [alt], [title], [aria-label]").forEach(function(el) {
+            ["src","alt","title","aria-label"].forEach(function(attr) {
+                var value = el.getAttribute(attr);
+                if (value && brandPattern(false).test(value)) {
+                    if (el.tagName === "IMG" && attr === "src") el.setAttribute(attr, logoUrl);
+                    else el.setAttribute(attr, "K Universe");
+                }
             });
-        }
-        var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-        var textNodes = [];
-        while (walker.nextNode()) textNodes.push(walker.currentNode);
-        textNodes.forEach(replaceText);
+        });
     }
     var root = document.body || document.documentElement;
     scan(root);
-    if (document.title && brandPattern().test(document.title)) document.title = document.title.replace(brandPattern(), "K Universe");
+    if (document.title && brandPattern(false).test(document.title)) document.title = document.title.replace(brandPattern(true), "K Universe");
     new MutationObserver(function(records) {
         records.forEach(function(record) {
             if (record.type === "characterData") scan(record.target);
-            record.addedNodes && record.addedNodes.forEach(scan);
+            if (record.addedNodes) record.addedNodes.forEach(scan);
         });
     }).observe(root, {subtree:true, childList:true, characterData:true});
 })();
@@ -8800,31 +8805,6 @@ class MainActivity : ComponentActivity() {
                     .fillMaxSize()
                     .padding(0.dp)
             ) {
-                Column(modifier = Modifier.fillMaxWidth().background(Color(0xFF101B2B))) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        KUniverseLogo(modifier = Modifier.size(40.dp).clickable { goBrowserHome() })
-                        Text("K Universe", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
-                        Spacer(modifier = Modifier.weight(1f))
-                        if (currentIsBookmarked) {
-                            TextButton(onClick = { deleteBookmark(currentBookmark) }) { Text("Delete Bookmark") }
-                        } else {
-                            TextButton(onClick = { addBookmark() }) { Text("Bookmark") }
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        TextButton(onClick = { goBrowserBack() }) { Text("‹ Back") }
-                        TextButton(onClick = { goBrowserHome() }) { Text("⌂ Home") }
-                        TextButton(onClick = { browserView?.reload() }) { Text("↻ Refresh") }
-                    }
-                }
-
                 if (pageLoading) {
                     androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
@@ -8848,7 +8828,8 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                AndroidView(
+                Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                    AndroidView(
                 factory = { viewContext ->
                     WebView(viewContext).apply {
                         settings.javaScriptEnabled = true
@@ -9120,10 +9101,21 @@ class MainActivity : ComponentActivity() {
                         browserView = this
                     }
                 },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .weight(1f)
-            )
+                    modifier = Modifier.fillMaxSize().padding(top = 64.dp)
+                    )
+                    Row(
+                        modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().height(64.dp)
+                            .background(Color(0xFF351253)).padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        KUniverseLogo(modifier = Modifier.size(34.dp))
+                        Text("K Universe", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
+                        Spacer(modifier = Modifier.weight(1f))
+                        TextButton(onClick = { goBrowserBack() }) { Text("Back", color = Color.White, fontSize = 12.sp) }
+                        TextButton(onClick = { goBrowserHome() }) { Text("Home", color = Color.White, fontSize = 12.sp) }
+                        TextButton(onClick = { browserView?.reload() }) { Text("Refresh", color = Color.White, fontSize = 12.sp) }
+                    }
+                }
             }
         }
     }
