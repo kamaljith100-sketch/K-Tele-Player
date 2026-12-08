@@ -1473,15 +1473,39 @@ private fun openDownloadedDirectMedia(context: Context, download: TrackedDirectM
     return runCatching { context.startActivity(chooser) }.isSuccess
 }
 
-private fun enqueueWebMediaDownload(context: Context, rawUrl: String, contentDisposition: String, mimeType: String): Long? {
+private fun mediaQualityDescription(title: String, mimeType: String): String {
+    val source = "$title $mimeType"
+    val video = Regex("""(?i)\b(?:8k|4320p|4k|2160p|1440p|1080p|1080i|720p|576p|480p|360p|240p)\b""").find(source)?.value
+    val audio = Regex("""(?i)\b(?:E-?AC-?3|AC-?3|AAC|DTS(?:-HD)?|FLAC|MP3|OPUS|VORBIS|LPCM|PCM)(?:\s+[0-9]+(?:\.[0-9]+)?)?\b""").find(source)?.value
+    val mime = mimeType.lowercase()
+    val extension = title.substringAfterLast('.', "").lowercase()
+    val isAudioOnly = mime.startsWith("audio/") || extension in setOf("mp3", "m4a", "aac", "wav", "flac", "ogg", "opus")
+    val videoLabel = video?.let { if (it.equals("4k", true) || it.equals("8k", true) || it.equals("2k", true)) it.uppercase() else it.lowercase() }
+        ?: if (isAudioOnly) "—" else "Not specified by source"
+    val audioLabel = audio?.uppercase()
+        ?: if (isAudioOnly || mime.startsWith("video/")) "Not specified by source" else "—"
+    return "Video quality: $videoLabel\nAudio quality: $audioLabel"
+}
+
+private fun isPlayableWebMedia(title: String, mimeType: String): Boolean {
+    val extension = title.substringAfterLast('.', "").lowercase()
+    return mimeType.startsWith("video/", true) || mimeType.startsWith("audio/", true) ||
+        extension in DIRECT_MEDIA_EXTENSIONS || extension in DIRECT_STREAM_EXTENSIONS
+}
+
+private fun enqueueWebMediaDownload(
+    context: Context,
+    rawUrl: String,
+    contentDisposition: String,
+    mimeType: String,
+    referer: String = "",
+    userAgent: String = ""
+): Long? {
     if (directMediaPlayerUrlError(rawUrl) != null) return null
     val uri = Uri.parse(rawUrl.trim())
     val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager ?: return null
     val guessedName = android.webkit.URLUtil.guessFileName(rawUrl, contentDisposition, mimeType)
-    val fileName = guessedName.substringAfterLast('/')
-        .replace(Regex("[^A-Za-z0-9._ -]"), "_")
-        .take(140)
-        .ifBlank { "download" }
+    val fileName = guessedName.substringAfterLast('/').replace(Regex("[^A-Za-z0-9._ -]"), "_").take(140).ifBlank { "download" }
     val request = runCatching {
         DownloadManager.Request(uri)
             .setTitle(fileName)
@@ -1490,16 +1514,28 @@ private fun enqueueWebMediaDownload(context: Context, rawUrl: String, contentDis
             .setAllowedOverMetered(true)
             .setAllowedOverRoaming(false)
             .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "K-Tele/$fileName")
-            .also { if (mimeType.isNotBlank()) it.setMimeType(mimeType) }
+            .also { request ->
+                if (mimeType.isNotBlank()) request.setMimeType(mimeType)
+                val cookie = android.webkit.CookieManager.getInstance().getCookie(rawUrl)
+                if (!cookie.isNullOrBlank()) request.addRequestHeader("Cookie", cookie)
+                if (referer.startsWith("http://") || referer.startsWith("https://")) request.addRequestHeader("Referer", referer)
+                if (userAgent.isNotBlank()) request.addRequestHeader("User-Agent", userAgent)
+            }
     }.getOrNull() ?: return null
     return runCatching { manager.enqueue(request) }.getOrNull()
 }
 
-private fun openDirectMediaPlayer(context: Context, rawUrl: String): Boolean {
+private fun openDirectMediaPlayer(
+    context: Context,
+    rawUrl: String,
+    referer: String = "",
+    userAgent: String = android.webkit.WebSettings.getDefaultUserAgent(context)
+): Boolean {
     if (directMediaPlayerUrlError(rawUrl) != null) return false
     val value = rawUrl.trim()
+    val safeReferer = runCatching { Uri.parse(referer).buildUpon().clearQuery().fragment(null).build().toString() }.getOrDefault("")
     return runCatching {
-        TorrentVlcSession.openDirect(value, directMediaFileName(value))
+        TorrentVlcSession.openDirect(value, directMediaFileName(value), safeReferer, userAgent)
         val intent = Intent(context, TorrentVlcPlayerActivity::class.java)
         if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
@@ -2439,6 +2475,97 @@ class TorrentDataSource(
         }
     }
 }
+private const val DVDPLAY_BRANDING_HOOK = """
+(function() {
+    var host = location.hostname.toLowerCase();
+    if (host !== "dvdplay.support" && !host.endsWith(".dvdplay.support")) return;
+    if (window.__kteleDvdplayBranding) return;
+    window.__kteleDvdplayBranding = true;
+    var logoUrl = "file:///android_res/drawable/k_universe_emblem.png";
+    var css = [
+        ':root{color-scheme:dark;--ku-bg:#080b16;--ku-panel:#121a2a;--ku-purple:#351253;--ku-violet:#8051bd;--ku-cyan:#38d7e9;--ku-gold:#efb94c;--ku-text:#f2f5ff}',
+        'html,body{background-color:#080b16!important;color:#f2f5ff!important}',
+        'body{background-image:radial-gradient(ellipse at 12% 0%,rgba(80,48,126,.22),transparent 44%),radial-gradient(ellipse at 92% 12%,rgba(22,115,136,.15),transparent 38%),linear-gradient(160deg,#080b16,#101727 62%,#0b1020)!important}',
+        'body,body p,body li,body span,body div,body small,body label,body section{color:#edf3ff!important}',
+        'header,.header,.site-header,.navbar,.topbar,.top-bar,#header,[class*="header"],nav{background:linear-gradient(100deg,#24103b,#351a55)!important;color:#fff!important;border-bottom:2px solid #efb94c!important;box-shadow:0 7px 22px rgba(0,0,0,.35)!important}',
+        'footer,.footer,.site-footer,[class*="footer"]{background:linear-gradient(100deg,#24103b,#351a55)!important;color:#fff!important;border-top:2px solid #efb94c!important}',
+        'main,.main,.content,.page,.container,#main{background-color:transparent!important;color:#edf3ff!important}',
+        'h1,h2,h3,h4{color:#ffffff!important}',
+        'a{color:#62e2f0!important}',
+        '[class*="card"],[class*="movie"],[class*="item"],article,.download-box,.details-box{background:linear-gradient(145deg,#172238,#101827)!important;color:#edf3ff!important;border:1px solid rgba(91,205,225,.28)!important;border-radius:16px!important;box-shadow:0 10px 28px rgba(0,0,0,.32)!important}',
+        '.breadcrumb,[class*="breadcrumb"]{background:#121b2c!important;color:#eaf1ff!important;border:1px solid rgba(91,205,225,.3)!important;border-radius:12px!important}',
+        '.hero,.banner,[class*="collection"],[class*="banner"]{background:linear-gradient(110deg,#14263a,#211739)!important;color:#fff!important;border-color:#8051bd!important;border-radius:18px!important}',
+        'button,.btn,a.btn,input[type="button"],input[type="submit"],[class*="button"]{background:linear-gradient(105deg,#19bcd2,#7851d5)!important;color:#fff!important;border:1px solid rgba(255,255,255,.18)!important;border-radius:13px!important;box-shadow:0 5px 16px rgba(55,190,215,.2)!important}',
+        'img[data-k-universe-rebrand="true"]{height:34px!important;max-width:124px!important;object-fit:contain!important;vertical-align:middle!important}',
+        '::selection{background:#efb94c;color:#10121a}'
+    ].join(String.fromCharCode(10));
+    var style = document.getElementById("ktele-kuniverse-theme");
+    if (!style) { style = document.createElement("style"); style.id = "ktele-kuniverse-theme"; (document.head || document.documentElement).appendChild(style); }
+    style.textContent = css;
+    function brandPattern(global) { return new RegExp("DVD[ ._-]*Play(?:[ ._-]*(?:Support|Expert))?", global ? "ig" : "i"); }
+    function logoNode() {
+        var img = document.createElement("img"); img.src = logoUrl; img.alt = "K Universe"; img.title = "K Universe";
+        img.setAttribute("data-k-universe-rebrand", "true"); img.style.cssText = "display:inline-block;height:34px;max-width:124px;object-fit:contain;vertical-align:middle";
+        return img;
+    }
+    function replaceText(node) {
+        if (!node || node.nodeType !== Node.TEXT_NODE || !node.parentNode) return;
+        var parent = node.parentElement;
+        if (!parent || /^(SCRIPT|STYLE|NOSCRIPT|SVG|TEXTAREA|INPUT)$/.test(parent.tagName)) return;
+        var value = node.nodeValue || "", pattern = brandPattern(true);
+        if (!pattern.test(value)) return;
+        pattern.lastIndex = 0;
+        var fragment = document.createDocumentFragment(), last = 0, match;
+        while ((match = pattern.exec(value)) !== null) {
+            if (match.index > last) fragment.appendChild(document.createTextNode(value.slice(last, match.index)));
+            fragment.appendChild(logoNode()); last = pattern.lastIndex;
+        }
+        if (last < value.length) fragment.appendChild(document.createTextNode(value.slice(last)));
+        node.parentNode.replaceChild(fragment, node);
+    }
+    function replaceBrandContainer(el) {
+        if (!el || el.nodeType !== Node.ELEMENT_NODE || el.querySelector("[data-k-universe-rebrand=true]")) return;
+        var value = el.textContent || "", match = brandPattern(false).exec(value);
+        if (!match) return;
+        var remainder = value.slice(0, match.index) + value.slice(match.index + match[0].length);
+        if (/[a-z0-9]/i.test(remainder)) return;
+        var fragment = document.createDocumentFragment();
+        if (match.index) fragment.appendChild(document.createTextNode(value.slice(0, match.index)));
+        fragment.appendChild(logoNode());
+        var after = value.slice(match.index + match[0].length);
+        if (after) fragment.appendChild(document.createTextNode(after));
+        while (el.firstChild) el.removeChild(el.firstChild);
+        el.appendChild(fragment);
+    }
+    function scan(root) {
+        if (!root) return;
+        if (root.nodeType === Node.TEXT_NODE) { replaceText(root); return; }
+        if (!root.querySelectorAll) return;
+        root.querySelectorAll("header,footer,a,span,div,small,p,h1,h2,h3,strong").forEach(replaceBrandContainer);
+        var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), nodes = [];
+        while (walker.nextNode()) nodes.push(walker.currentNode);
+        nodes.forEach(replaceText);
+        root.querySelectorAll("img[src], [alt], [title], [aria-label]").forEach(function(el) {
+            ["src","alt","title","aria-label"].forEach(function(attr) {
+                var value = el.getAttribute(attr);
+                if (value && brandPattern(false).test(value)) {
+                    if (el.tagName === "IMG" && attr === "src") el.setAttribute(attr, logoUrl); else el.setAttribute(attr, "K Universe");
+                }
+            });
+        });
+    }
+    var root = document.body || document.documentElement;
+    scan(root);
+    if (document.title && brandPattern(false).test(document.title)) document.title = document.title.replace(brandPattern(true), "K Universe");
+    new MutationObserver(function(records) {
+        records.forEach(function(record) {
+            if (record.type === "characterData") scan(record.target);
+            if (record.addedNodes) record.addedNodes.forEach(scan);
+        });
+    }).observe(root, {subtree:true, childList:true, characterData:true});
+})();
+"""
+
 private const val WEB_DOWNLOAD_CHOICE_HOOK = """
 (function() {
     if (window.__kteleWebDownloadChoice) return;
@@ -2457,15 +2584,13 @@ private const val WEB_DOWNLOAD_CHOICE_HOOK = """
         var label = String(node.innerText || node.textContent || node.getAttribute("aria-label") || "").trim().toLowerCase();
         var extension = path.substring(path.lastIndexOf(".") + 1);
         var mediaFile = mediaExtensions.indexOf(extension) >= 0;
-        var relevant = node.hasAttribute("download") || mediaFile ||
-            label.indexOf("download") >= 0 || label.indexOf("watch") >= 0 ||
-            label.indexOf("play") >= 0 || label.indexOf("stream") >= 0 || label.indexOf("video") >= 0;
+        var relevant = mediaFile;
         if (!relevant) return;
         event.preventDefault();
         event.stopImmediatePropagation();
         var bridge = window.KTeleTorrent;
         if (bridge && typeof bridge.showWebMediaActions === "function") {
-            bridge.showWebMediaActions(target.href, label);
+            bridge.showWebMediaActions(target.href, label, true);
         }
     }, true);
 })();
@@ -3748,6 +3873,16 @@ private const val MUSIC_BRANDING_HOOK = """
     })();
     """
     
+@Composable
+private fun KUniverseLogo(modifier: Modifier = Modifier.size(48.dp)) {
+    Image(
+        painter = painterResource(id = R.drawable.k_universe_emblem),
+        contentDescription = "K Universe logo",
+        contentScale = ContentScale.Fit,
+        modifier = modifier
+    )
+}
+
 @Composable
 private fun AppLogo(
     modifier: Modifier = Modifier.size(96.dp)
@@ -8160,7 +8295,8 @@ class MainActivity : ComponentActivity() {
         var trackedDirectDownloads by remember(browserContext) {
             mutableStateOf(loadCompletedDirectMediaDownloads(browserContext))
         }
-        fun offerWebMediaActions(rawUrl: String, title: String, contentDisposition: String = "", mimeType: String = "") {
+        var browserView by remember { mutableStateOf<WebView?>(null) }
+        fun offerWebMediaActions(rawUrl: String, title: String, contentDisposition: String = "", mimeType: String = "", forcePlay: Boolean = false) {
             val error = directMediaPlayerUrlError(rawUrl)
             if (error != null) {
                 Toast.makeText(browserContext, error, Toast.LENGTH_LONG).show()
@@ -8168,16 +8304,15 @@ class MainActivity : ComponentActivity() {
             }
             val guessedName = android.webkit.URLUtil.guessFileName(rawUrl, contentDisposition, mimeType)
             val shownTitle = title.takeIf { it.isNotBlank() && !it.equals("download", true) } ?: guessedName
-            android.app.AlertDialog.Builder(browserContext)
+            val qualityInfo = mediaQualityDescription("$shownTitle $contentDisposition $rawUrl", mimeType)
+            val dialog = android.app.AlertDialog.Builder(browserContext)
                 .setTitle(shownTitle)
-                .setMessage("Play this link in K-Tele or download it for later?")
-                .setPositiveButton("Play in app") { _, _ ->
-                    if (!openDirectMediaPlayer(browserContext, rawUrl)) {
-                        Toast.makeText(browserContext, "Could not open the in-app player.", Toast.LENGTH_LONG).show()
-                    }
-                }
+                .setMessage(qualityInfo + "\n\nChoose Play or Download.")
                 .setNegativeButton("Download") { _, _ ->
-                    val id = enqueueWebMediaDownload(browserContext, rawUrl, contentDisposition, mimeType)
+                    val id = enqueueWebMediaDownload(
+                        browserContext, rawUrl, contentDisposition, mimeType,
+                        browserView?.url.orEmpty(), browserView?.settings?.userAgentString.orEmpty()
+                    )
                     if (id != null) {
                         rememberDirectMediaDownload(browserContext, id)
                         trackedDirectDownloads = loadCompletedDirectMediaDownloads(browserContext)
@@ -8187,7 +8322,14 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 .setNeutralButton("Cancel", null)
-                .show()
+            if (forcePlay || isPlayableWebMedia(shownTitle, mimeType)) {
+                dialog.setPositiveButton("Play in app") { _, _ ->
+                    if (!openDirectMediaPlayer(browserContext, rawUrl, browserView?.url.orEmpty(), browserView?.settings?.userAgentString.orEmpty())) {
+                        Toast.makeText(browserContext, "Could not open the in-app player.", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+            dialog.show()
         }
 
         val localMediaPicker = rememberLauncherForActivityResult(
@@ -8213,7 +8355,7 @@ class MainActivity : ComponentActivity() {
         var pageLoading by remember(initialUrl) { mutableStateOf(true) }
         var browserStartUrl by remember(initialUrl) { mutableStateOf(initialUrl) }
         var browserHome by remember(initialUrl) { mutableStateOf(selectedBrowserUrl == null) }
-        var browserView by remember { mutableStateOf<WebView?>(null) }
+
         var linksPhotosOnly by remember(initialUrl) { mutableStateOf(false) }
         var mediaOnlySiteSession by remember(initialUrl) { mutableStateOf(isMediaOnlySitePage(initialUrl)) }
         val mediaOnlySiteRequestMode = remember(initialUrl) { java.util.concurrent.atomic.AtomicBoolean(true) }
@@ -8362,21 +8504,27 @@ class MainActivity : ComponentActivity() {
         }
 
 
-        BackHandler {
+        fun goBrowserHome() {
+            browserView?.stopLoading()
+            browserView?.destroy()
+            browserView = null
+            browserHome = true
+            urlText = initialUrl
+        }
+
+        fun goBrowserBack() {
             val view = browserView
             if (view?.canGoBack() == true) {
                 view.goBack()
             } else if (!browserHome) {
-                view?.stopLoading()
-                view?.destroy()
-                browserView = null
-                browserHome = true
-                urlText = initialUrl
+                goBrowserHome()
             } else {
                 selectedBrowserUrl = null
                 openMediaHub()
             }
         }
+
+        BackHandler { goBrowserBack() }
 
         DisposableEffect(Unit) {
             onDispose {
@@ -8393,9 +8541,19 @@ class MainActivity : ComponentActivity() {
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp)
             ) {
-                AppLogo(
+                Row(
+                    modifier = Modifier.fillMaxWidth().background(Color(0xFF101B2B)).padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    KUniverseLogo(modifier = Modifier.size(40.dp))
+                    Text("K Universe", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Spacer(modifier = Modifier.weight(1f))
+                    TextButton(onClick = { goBrowserBack() }) { Text("Back") }
+                    TextButton(onClick = { goBrowserHome() }) { Text("Home") }
+                }
+                KUniverseLogo(
                     modifier = Modifier
-                        .size(96.dp)
+                        .size(72.dp)
                         .align(Alignment.CenterHorizontally)
                 )
                 Spacer(modifier = Modifier.height(24.dp))
@@ -8455,7 +8613,7 @@ class MainActivity : ComponentActivity() {
                                 onClick = {
                                     val error = directMediaPlayerUrlError(directMediaUrl)
                                     if (error != null) directMediaMessage = error
-                                    else directMediaMessage = if (openDirectMediaPlayer(browserContext, directMediaUrl)) "Opening in the in-app VLC player…" else "Could not open the VLC player."
+                                    else directMediaMessage = if (openDirectMediaPlayer(browserContext, directMediaUrl, urlText, android.webkit.WebSettings.getDefaultUserAgent(browserContext))) "Opening in the in-app VLC player…" else "Could not open the VLC player."
                                 },
                                 modifier = Modifier.weight(1f)
                             ) { Text("Watch") }
@@ -8652,24 +8810,6 @@ class MainActivity : ComponentActivity() {
                     .fillMaxSize()
                     .padding(0.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    AppLogo(modifier = Modifier.size(36.dp))
-                    Spacer(modifier = Modifier.weight(1f))
-                    if (currentIsBookmarked) {
-                        TextButton(onClick = { deleteBookmark(currentBookmark) }) {
-                            Text("Delete Bookmark")
-                        }
-                    } else {
-                        TextButton(onClick = { addBookmark() }) {
-                            Text("Bookmark")
-                        }
-                    }
-
-                }
-
                 if (pageLoading) {
                     androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
@@ -8693,9 +8833,56 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                AndroidView(
+                Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                    AndroidView(
                 factory = { viewContext ->
-                    WebView(viewContext).apply {
+                    val density = viewContext.resources.displayMetrics.density
+                    fun dp(value: Int) = (value * density).toInt()
+                    val toolbarHeight = dp(64)
+                    val statusBarInset = runCatching {
+                        val id = viewContext.resources.getIdentifier("status_bar_height", "dimen", "android")
+                        if (id > 0) viewContext.resources.getDimensionPixelSize(id) else 0
+                    }.getOrDefault(0)
+                    val toolbarTotalHeight = toolbarHeight + statusBarInset
+                    val container = android.widget.FrameLayout(viewContext)
+                    val toolbar = android.widget.LinearLayout(viewContext).apply {
+                        orientation = android.widget.LinearLayout.HORIZONTAL
+                        gravity = android.view.Gravity.CENTER_VERTICAL
+                        setPadding(dp(8), statusBarInset, dp(4), 0)
+                        setBackgroundColor(android.graphics.Color.parseColor("#351253"))
+                        elevation = dp(6).toFloat()
+                    }
+                    val logoView = android.widget.ImageView(viewContext).apply {
+                        setImageResource(R.drawable.k_universe_emblem)
+                        scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                    }
+                    toolbar.addView(logoView, android.widget.LinearLayout.LayoutParams(dp(34), dp(34)))
+                    val titleView = android.widget.TextView(viewContext).apply {
+                        text = "K Universe"
+                        setTextColor(android.graphics.Color.WHITE)
+                        textSize = 14f
+                        typeface = android.graphics.Typeface.DEFAULT_BOLD
+                        setPadding(dp(4), 0, dp(4), 0)
+                    }
+                    toolbar.addView(titleView, android.widget.LinearLayout.LayoutParams(android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, android.widget.LinearLayout.LayoutParams.MATCH_PARENT))
+                    toolbar.addView(android.view.View(viewContext), android.widget.LinearLayout.LayoutParams(0, 1, 1f))
+                    fun addAction(label: String, action: () -> Unit) {
+                        val actionView = android.widget.TextView(viewContext).apply {
+                            text = label
+                            setTextColor(android.graphics.Color.WHITE)
+                            textSize = 14f
+                            gravity = android.view.Gravity.CENTER
+                            isClickable = true
+                            isFocusable = true
+                            setPadding(dp(7), 0, dp(7), 0)
+                            setOnClickListener { action() }
+                        }
+                        toolbar.addView(actionView, android.widget.LinearLayout.LayoutParams(android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, android.widget.LinearLayout.LayoutParams.MATCH_PARENT))
+                    }
+                    addAction("Back") { goBrowserBack() }
+                    addAction("Home") { goBrowserHome() }
+                    addAction("Refresh") { browserView?.reload() }
+                    val webView = WebView(viewContext).apply {
                         settings.javaScriptEnabled = true
                         settings.javaScriptCanOpenWindowsAutomatically = false
                         settings.setSupportMultipleWindows(false)
@@ -8707,6 +8894,15 @@ class MainActivity : ComponentActivity() {
                         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                         settings.allowContentAccess = true
                         settings.allowFileAccess = true
+                        setPadding(0, toolbarTotalHeight, 0, 0)
+                        val webViewForUi = this
+                        clipToPadding = true
+                        addJavascriptInterface(object {
+                            @JavascriptInterface
+                            fun setMediaPlaying(playing: Boolean) {
+                                runOnUiThread { toolbar.visibility = if (playing) android.view.View.GONE else android.view.View.VISIBLE; webViewForUi.setPadding(0, if (playing) 0 else toolbarTotalHeight, 0, 0) }
+                            }
+                        }, "KTeleBrowserUi")
                         settings.cacheMode = WebSettings.LOAD_DEFAULT
                         settings.userAgentString = settings.userAgentString
                             .replace("; wv", "")
@@ -8738,7 +8934,7 @@ class MainActivity : ComponentActivity() {
                                 runOnUiThread {
                                     val error = directMediaPlayerUrlError(url)
                                     if (error != null) Toast.makeText(browserContext, error, Toast.LENGTH_LONG).show()
-                                    else if (!openDirectMediaPlayer(browserContext, url)) {
+                                    else if (!openDirectMediaPlayer(browserContext, url, urlText, android.webkit.WebSettings.getDefaultUserAgent(browserContext))) {
                                         Toast.makeText(browserContext, "Could not open the in-app player.", Toast.LENGTH_LONG).show()
                                     }
                                 }
@@ -8764,15 +8960,15 @@ class MainActivity : ComponentActivity() {
                             }
 
                             @JavascriptInterface
-                            fun showWebMediaActions(url: String, title: String) {
-                                runOnUiThread { offerWebMediaActions(url, title) }
+                            fun showWebMediaActions(url: String, title: String, forcePlay: Boolean) {
+                                runOnUiThread { offerWebMediaActions(url, title, forcePlay = forcePlay) }
                             }
                         }, "KTeleTorrent")
                         setDownloadListener { url, _, contentDisposition, mimeType, _ ->
                             val isTorrentDownload =
                                 mimeType.equals("application/x-bittorrent", ignoreCase = true) ||
                                     contentDisposition?.contains(".torrent", ignoreCase = true) == true
-                            if (isTorrentDownload) playTorrentSource(url, assumeTorrent = true) else offerWebMediaActions(url, contentDisposition.orEmpty(), contentDisposition.orEmpty(), mimeType.orEmpty())
+                            if (isTorrentDownload) playTorrentSource(url, assumeTorrent = true) else offerWebMediaActions(url, "", contentDisposition.orEmpty(), mimeType.orEmpty(), forcePlay = true)
                         }
                         webViewClient = object : WebViewClient() {
                             // shouldInterceptRequest runs on a background thread, where
@@ -8794,6 +8990,7 @@ class MainActivity : ComponentActivity() {
                             }
 
                             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                                runOnUiThread { toolbar.visibility = android.view.View.VISIBLE; view.setPadding(0, toolbarTotalHeight, 0, 0) }
                                 currentPageUrl = url
                                 pageLoading = true
                                 if (isTamilMvPage(url)) mediaOnlySiteKind = "tamil"
@@ -8924,6 +9121,20 @@ class MainActivity : ComponentActivity() {
                                 pageLoading = false
                                 view.evaluateJavascript(TORRENT_LINK_HOOK, null)
                                 view.evaluateJavascript(WEB_DOWNLOAD_CHOICE_HOOK, null)
+                                view.evaluateJavascript(DVDPLAY_BRANDING_HOOK, null)
+                                view.evaluateJavascript("""
+                                    (function() {
+                                        function notifyState() {
+                                            var active = !!document.fullscreenElement || Array.from(document.querySelectorAll('video,audio')).some(function(media) { return !media.paused && !media.ended; });
+                                            if (window.KTeleBrowserUi) window.KTeleBrowserUi.setMediaPlaying(active);
+                                        }
+                                        document.addEventListener('play', notifyState, true);
+                                        document.addEventListener('pause', notifyState, true);
+                                        document.addEventListener('ended', notifyState, true);
+                                        document.addEventListener('fullscreenchange', notifyState);
+                                        notifyState();
+                                    })();
+                                """.trimIndent(), null)
                                 if (mediaOnlySiteSession) view.evaluateJavascript(LANGUAGE_CATEGORY_MENU_HOOK, null)
                                 if (!mediaOnlySiteRequestMode.get()) {
                                     view.evaluateJavascript(POPUP_BLOCKER_HOOK, null)
@@ -8960,14 +9171,17 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
-                        loadUrl(browserStartUrl)
-                        browserView = this
                     }
+                    container.addView(webView, android.widget.FrameLayout.LayoutParams(android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.widget.FrameLayout.LayoutParams.MATCH_PARENT))
+                    container.addView(toolbar, android.widget.FrameLayout.LayoutParams(android.widget.FrameLayout.LayoutParams.MATCH_PARENT, toolbarTotalHeight, android.view.Gravity.TOP))
+                    webView.loadUrl(browserStartUrl)
+                    browserView = webView
+                    container
                 },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .weight(1f)
-            )
+                    modifier = Modifier.fillMaxSize()
+                    )
+
+                }
             }
         }
     }

@@ -47,7 +47,7 @@
         <activity
             android:name=".TorrentVlcPlayerActivity"
             android:exported="false"
-            android:screenOrientation="landscape"
+            android:screenOrientation="fullSensor"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
 
     </application>
