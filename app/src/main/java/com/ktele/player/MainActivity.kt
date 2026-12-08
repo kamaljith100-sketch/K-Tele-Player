@@ -1327,12 +1327,10 @@ private val DIRECT_IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "gif", "webp",
 
 private fun directMediaPlayerUrlError(rawUrl: String): String? {
     val value = rawUrl.trim()
-    if (value.isBlank()) return "Paste a direct media URL first."
+    if (value.isBlank()) return "Paste a media or download URL first."
     val uri = runCatching { Uri.parse(value) }.getOrNull() ?: return "The URL is invalid."
-    if (uri.scheme?.lowercase() !in setOf("http", "https")) return "Only direct HTTP/HTTPS media URLs are supported."
-    val extension = uri.lastPathSegment.orEmpty().substringAfterLast('.', "").lowercase()
-    if (extension in DIRECT_STREAM_EXTENSIONS) return null
-    return directMediaUrlError(value)
+    if (uri.scheme?.lowercase() !in setOf("http", "https")) return "Only HTTP/HTTPS URLs can be streamed."
+    return null
 }
 
 private fun directMediaUrlError(rawUrl: String, includeImages: Boolean = false): String? {
@@ -2862,7 +2860,7 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
                 var extension = path.substring(path.lastIndexOf(".") + 1);
                 var fileExtensions = ["mp4", "m4v", "mkv", "webm", "mov", "avi", "3gp", "mp3", "m4a", "aac", "wav", "flac", "ogg", "opus"];
                 var canDownload = fileExtensions.indexOf(extension) >= 0;
-                var canStream = canDownload || extension === "m3u8" || extension === "mpd";
+                var canStream = true;
                 if (!canStream) {
                     var fallbackLabel = item.label || "DIRECT VIDEO";
                     container.appendChild(makeLink({href:href,label:fallbackLabel,source:item.source},"display:block;max-width:100%;box-sizing:border-box;padding:11px;border-radius:8px;background:#202630;color:#f3c765!important;overflow-wrap:anywhere;text-decoration:underline!important;font-weight:700;cursor:pointer;pointer-events:auto"));
