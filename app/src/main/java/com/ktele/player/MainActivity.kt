@@ -7910,7 +7910,7 @@ class MainActivity : ComponentActivity() {
         var browserView by remember { mutableStateOf<WebView?>(null) }
         var linksPhotosOnly by remember(initialUrl) { mutableStateOf(false) }
         var mediaOnlySiteSession by remember(initialUrl) { mutableStateOf(isMediaOnlySitePage(initialUrl)) }
-        val mediaOnlySiteRequestMode = remember(initialUrl) { java.util.concurrent.atomic.AtomicBoolean(isMediaOnlySitePage(initialUrl)) }
+        val mediaOnlySiteRequestMode = remember(initialUrl) { java.util.concurrent.atomic.AtomicBoolean(true) }
         var mediaOnlySiteKind by remember(initialUrl) { mutableStateOf(when { isTamilMvPage(initialUrl) -> "tamil"; isMovieRulzPage(initialUrl) -> "movierulz"; else -> "" }) }
         var fullPageOverride by remember(initialUrl) { mutableStateOf(false) }
 
@@ -8462,29 +8462,29 @@ class MainActivity : ComponentActivity() {
                                 if (!mediaOnlySiteRequestMode.get()) {
                                     view.evaluateJavascript(POPUP_BLOCKER_HOOK, null)
                                     view.evaluateJavascript(PROMOTIONAL_LANDING_BLOCK_HOOK, null)
-                                    view.evaluateJavascript("""
-                                        (function() {
-                                            if (window.__kteleSameWindowNavigation) return;
-                                            window.__kteleSameWindowNavigation = true;
-                                            document.addEventListener('click', function(event) {
-                                                var node = event.target;
-                                                var link = node && node.closest ? node.closest('a[target]') : null;
-                                                if (link && link.target && link.target.toLowerCase() !== '_self') link.target = '_self';
-                                            }, true);
-                                            document.addEventListener('submit', function(event) {
-                                                var form = event.target;
-                                                if (form && form.target && form.target.toLowerCase() !== '_self') form.target = '_self';
-                                            }, true);
-                                            window.open = function(url) {
-                                                if (url) window.location.href = url;
-                                                return window;
-                                            };
-                                        })();
-                                    """.trimIndent(), null)
-                                    if (linksPhotosOnly && mediaOnlySiteSession)
+
                                     if (linksPhotosOnly && mediaOnlySiteSession) applyLinksPhotosOnly(view)
                                     if (!isAutoEmbedUrl(url)) view.evaluateJavascript(AD_CLEANUP_HOOK, null)
                                 }
+                                view.evaluateJavascript("""
+                                    (function() {
+                                        if (window.__kteleSameWindowNavigation) return;
+                                        window.__kteleSameWindowNavigation = true;
+                                        document.addEventListener('click', function(event) {
+                                            var node = event.target;
+                                            var link = node && node.closest ? node.closest('a[target]') : null;
+                                            if (link && link.target && link.target.toLowerCase() !== '_self') link.target = '_self';
+                                        }, true);
+                                        document.addEventListener('submit', function(event) {
+                                            var form = event.target;
+                                            if (form && form.target && form.target.toLowerCase() !== '_self') form.target = '_self';
+                                        }, true);
+                                        window.open = function(url) {
+                                            if (url) window.location.href = url;
+                                            return window;
+                                        };
+                                    })();
+                                """.trimIndent(), null)
                                 if (isAutoEmbedUrl(url)) {
                                     view.evaluateJavascript(AUTOEMBED_START_WATCHING_HOOK, null)
                                       view.evaluateJavascript(K_UNIVERSE_BRANDING_HOOK, null)
