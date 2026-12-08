@@ -1322,7 +1322,16 @@ private fun enqueueMusicDownload(context: Context, song: KUniverseSong, streamUr
 }
 
 private val DIRECT_MEDIA_EXTENSIONS = setOf("mp4", "m4v", "mkv", "webm", "mov", "avi", "3gp", "mp3", "m4a", "aac", "wav", "flac", "ogg", "opus")
+private val DIRECT_STREAM_EXTENSIONS = setOf("m3u8", "mpd")
 private val DIRECT_IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "avif", "heic")
+
+private fun directMediaPlayerUrlError(rawUrl: String): String? {
+    val value = rawUrl.trim()
+    if (value.isBlank()) return "Paste a media or download URL first."
+    val uri = runCatching { Uri.parse(value) }.getOrNull() ?: return "The URL is invalid."
+    if (uri.scheme?.lowercase() !in setOf("http", "https")) return "Only HTTP/HTTPS URLs can be streamed."
+    return null
+}
 
 private fun directMediaUrlError(rawUrl: String, includeImages: Boolean = false): String? {
     val value = rawUrl.trim()
@@ -1346,6 +1355,8 @@ private fun directMediaFileName(rawUrl: String): String {
 private fun directMediaMimeType(rawUrl: String): String {
     val extension = Uri.parse(rawUrl.trim()).lastPathSegment.orEmpty().substringAfterLast('.', "").lowercase()
     return when (extension) {
+        "m3u8" -> "application/vnd.apple.mpegurl"
+        "mpd" -> "application/dash+xml"
         "mp4", "m4v" -> "video/mp4"
         "mkv" -> "video/x-matroska"
         "webm" -> "video/webm"
@@ -1388,8 +1399,104 @@ private fun enqueueDirectMediaDownload(context: Context, rawUrl: String): Long? 
     return runCatching { manager.enqueue(request) }.getOrNull()
 }
 
+private data class TrackedDirectMediaDownload(
+    val id: Long,
+    val title: String,
+    val mimeType: String,
+    val uri: Uri
+)
+
+private const val DIRECT_MEDIA_DOWNLOADS_PREFS = "direct_media_downloads"
+private const val DIRECT_MEDIA_DOWNLOAD_IDS_KEY = "download_ids"
+
+private fun rememberDirectMediaDownload(context: Context, downloadId: Long) {
+    val preferences = context.getSharedPreferences(DIRECT_MEDIA_DOWNLOADS_PREFS, Context.MODE_PRIVATE)
+    val ids = preferences.getStringSet(DIRECT_MEDIA_DOWNLOAD_IDS_KEY, emptySet()).orEmpty().toMutableSet()
+    ids.add(downloadId.toString())
+    preferences.edit().putStringSet(DIRECT_MEDIA_DOWNLOAD_IDS_KEY, ids).apply()
+}
+
+private fun loadCompletedDirectMediaDownloads(context: Context): List<TrackedDirectMediaDownload> {
+    val preferences = context.getSharedPreferences(DIRECT_MEDIA_DOWNLOADS_PREFS, Context.MODE_PRIVATE)
+    val ids = preferences.getStringSet(DIRECT_MEDIA_DOWNLOAD_IDS_KEY, emptySet())
+        .orEmpty()
+        .mapNotNull { it.toLongOrNull() }
+        .toLongArray()
+    if (ids.isEmpty()) return emptyList()
+    val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager ?: return emptyList()
+    val cursor = runCatching {
+        manager.query(
+            DownloadManager.Query()
+                .setFilterById(*ids)
+                .setFilterByStatus(DownloadManager.STATUS_SUCCESSFUL)
+        )
+    }.getOrNull() ?: return emptyList()
+    return cursor.use { result ->
+        val uriColumn = result.getColumnIndex(DownloadManager.COLUMN_LOCAL_URI)
+        if (uriColumn < 0) return@use emptyList()
+        val idColumn = result.getColumnIndex(DownloadManager.COLUMN_ID)
+        val titleColumn = result.getColumnIndex(DownloadManager.COLUMN_TITLE)
+        val mimeColumn = result.getColumnIndex(DownloadManager.COLUMN_MEDIA_TYPE)
+        val downloads = mutableListOf<TrackedDirectMediaDownload>()
+        while (result.moveToNext()) {
+            if (result.isNull(uriColumn)) continue
+            val uri = runCatching { Uri.parse(result.getString(uriColumn)) }.getOrNull() ?: continue
+            val title = if (titleColumn >= 0 && !result.isNull(titleColumn)) result.getString(titleColumn).orEmpty() else "Downloaded media"
+            val mimeType = if (mimeColumn >= 0 && !result.isNull(mimeColumn)) result.getString(mimeColumn).orEmpty() else ""
+            val id = if (idColumn >= 0) result.getLong(idColumn) else 0L
+            downloads += TrackedDirectMediaDownload(id, title, mimeType, uri)
+        }
+        downloads.sortedByDescending { it.id }
+    }
+}
+
+private fun isPlayableDirectDownload(download: TrackedDirectMediaDownload): Boolean {
+    val extension = download.title.substringAfterLast('.', "").lowercase()
+    return download.mimeType.startsWith("video/", ignoreCase = true) ||
+        download.mimeType.startsWith("audio/", ignoreCase = true) || extension in DIRECT_MEDIA_EXTENSIONS
+}
+
+private fun openDownloadedDirectMedia(context: Context, download: TrackedDirectMediaDownload): Boolean {
+    val fallbackMimeType = directMediaMimeType("https://download.local/" + Uri.encode(download.title))
+    val mimeType = download.mimeType.takeIf {
+        it.isNotBlank() && !it.equals("application/octet-stream", ignoreCase = true)
+    } ?: fallbackMimeType
+    val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(download.uri, mimeType)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    val chooser = Intent.createChooser(
+        viewIntent,
+        if (isPlayableDirectDownload(download)) "Play downloaded file" else "Open downloaded file"
+    )
+    if (context !is Activity) chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    return runCatching { context.startActivity(chooser) }.isSuccess
+}
+
+private fun enqueueWebMediaDownload(context: Context, rawUrl: String, contentDisposition: String, mimeType: String): Long? {
+    if (directMediaPlayerUrlError(rawUrl) != null) return null
+    val uri = Uri.parse(rawUrl.trim())
+    val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager ?: return null
+    val guessedName = android.webkit.URLUtil.guessFileName(rawUrl, contentDisposition, mimeType)
+    val fileName = guessedName.substringAfterLast('/')
+        .replace(Regex("[^A-Za-z0-9._ -]"), "_")
+        .take(140)
+        .ifBlank { "download" }
+    val request = runCatching {
+        DownloadManager.Request(uri)
+            .setTitle(fileName)
+            .setDescription("Downloading from website")
+            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            .setAllowedOverMetered(true)
+            .setAllowedOverRoaming(false)
+            .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "K-Tele/$fileName")
+            .also { if (mimeType.isNotBlank()) it.setMimeType(mimeType) }
+    }.getOrNull() ?: return null
+    return runCatching { manager.enqueue(request) }.getOrNull()
+}
+
 private fun openDirectMediaPlayer(context: Context, rawUrl: String): Boolean {
-    if (directMediaUrlError(rawUrl) != null) return false
+    if (directMediaPlayerUrlError(rawUrl) != null) return false
     val value = rawUrl.trim()
     return runCatching {
         TorrentVlcSession.openDirect(value, directMediaFileName(value))
@@ -2332,6 +2439,38 @@ class TorrentDataSource(
         }
     }
 }
+private const val WEB_DOWNLOAD_CHOICE_HOOK = """
+(function() {
+    if (window.__kteleWebDownloadChoice) return;
+    window.__kteleWebDownloadChoice = true;
+    var mediaExtensions = ["mp4", "m4v", "mkv", "webm", "mov", "avi", "3gp", "mp3", "m4a", "aac", "wav", "flac", "ogg", "opus", "m3u8", "mpd"];
+    document.addEventListener("click", function(event) {
+        var node = event.target && event.target.closest ? event.target.closest("a,button,[role=button]") : null;
+        if (!node || (node.closest && node.closest("#ktele-language-category-menu"))) return;
+        var raw = node.getAttribute("href") || node.getAttribute("data-download-url") || node.getAttribute("data-href") || node.getAttribute("data-url");
+        if (!raw || raw === "#") return;
+        var target;
+        try { target = new URL(raw, window.location.href); } catch (error) { return; }
+        if (target.protocol !== "http:" && target.protocol !== "https:") return;
+        var path = target.pathname.toLowerCase();
+        if (path.endsWith(".torrent")) return;
+        var label = String(node.innerText || node.textContent || node.getAttribute("aria-label") || "").trim().toLowerCase();
+        var extension = path.substring(path.lastIndexOf(".") + 1);
+        var mediaFile = mediaExtensions.indexOf(extension) >= 0;
+        var relevant = node.hasAttribute("download") || mediaFile ||
+            label.indexOf("download") >= 0 || label.indexOf("watch") >= 0 ||
+            label.indexOf("play") >= 0 || label.indexOf("stream") >= 0 || label.indexOf("video") >= 0;
+        if (!relevant) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        var bridge = window.KTeleTorrent;
+        if (bridge && typeof bridge.showWebMediaActions === "function") {
+            bridge.showWebMediaActions(target.href, label);
+        }
+    }, true);
+})();
+"""
+
 private const val TORRENT_LINK_HOOK = """
 (function() {
     if (window.__kteleTorrentHook) return;
@@ -2762,16 +2901,49 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
             panel.setAttribute("data-signature", signature);
             panel.replaceChildren();
             function addMediaLink(container, item, type) {
-                var label;
                 if (type === "magnet") {
-                    var torrentKind = /^magnet:/i.test(item.href) ? "MAGNET" : "TORRENT";
-                    var sourceLabel = String(item.label || "").replace(/^(?:www\.)?1tamilmv\.[^\s]+\s*-\s*/i, "").replace(/\.torrent$/i, "").trim();
-                    label = "▶ PLAY " + torrentKind + (sourceLabel && !/^(?:magnet|magnet link|torrent|torrent file)$/i.test(sourceLabel) ? " · " + sourceLabel : "");
-                } else {
-                    label = item.label || "DIRECT VIDEO";
+                    var torrentKind = item.href && item.href.toLowerCase().indexOf("magnet:") === 0 ? "MAGNET" : "TORRENT";
+                    var sourceLabel = String(item.label || "").trim();
+                    var torrentLabel = "▶ PLAY " + torrentKind + (sourceLabel ? " · " + sourceLabel : "");
+                    container.appendChild(makeLink({href:item.href,label:torrentLabel,source:item.source},"display:block;max-width:100%;box-sizing:border-box;padding:11px;border-radius:8px;background:#202630;color:#23d5f3!important;overflow-wrap:anywhere;text-decoration:underline!important;font-weight:700;cursor:pointer;pointer-events:auto"));
+                    return;
                 }
-                container.appendChild(makeLink({href:item.href,label:label,source:item.source},"display:block;max-width:100%;box-sizing:border-box;padding:11px;border-radius:8px;background:#202630;color:" + (type === "magnet" ? "#23d5f3" : "#f3c765") + "!important;overflow-wrap:anywhere;text-decoration:underline!important;font-weight:700;cursor:pointer;pointer-events:auto"));
+                var href = String(item.href || "");
+                var path = "";
+                try { path = new URL(href, window.location.href).pathname.toLowerCase(); } catch (error) {}
+                var extension = path.substring(path.lastIndexOf(".") + 1);
+                var fileExtensions = ["mp4", "m4v", "mkv", "webm", "mov", "avi", "3gp", "mp3", "m4a", "aac", "wav", "flac", "ogg", "opus"];
+                var canDownload = fileExtensions.indexOf(extension) >= 0;
+                var canStream = true;
+                if (!canStream) {
+                    var fallbackLabel = item.label || "DIRECT VIDEO";
+                    container.appendChild(makeLink({href:href,label:fallbackLabel,source:item.source},"display:block;max-width:100%;box-sizing:border-box;padding:11px;border-radius:8px;background:#202630;color:#f3c765!important;overflow-wrap:anywhere;text-decoration:underline!important;font-weight:700;cursor:pointer;pointer-events:auto"));
+                    return;
+                }
+                var title = document.createElement("div");
+                title.textContent = item.label || "DIRECT VIDEO";
+                title.style.cssText = "color:#f3f6fc;font-weight:700;overflow-wrap:anywhere";
+                container.appendChild(title);
+                var actions = document.createElement("div");
+                actions.style.cssText = "display:flex;flex-wrap:wrap;gap:8px";
+                function addAction(label, method, color) {
+                    var button = document.createElement("button");
+                    button.type = "button";
+                    button.textContent = label;
+                    button.style.cssText = "flex:1;min-height:42px;border:0;border-radius:8px;padding:8px 12px;background:" + color + ";color:#101319;font-weight:700";
+                    button.addEventListener("click", function(event) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        var bridge = window.KTeleTorrent;
+                        if (bridge && typeof bridge[method] === "function") bridge[method](href);
+                    });
+                    actions.appendChild(button);
+                }
+                addAction("▶ PLAY", "playDirectMedia", "#13cfeF");
+                if (canDownload) addAction("↓ DOWNLOAD", "downloadDirectMedia", "#8cf5a7");
+                container.appendChild(actions);
             }
+
             if (isTamilMvForumsHome) {
                 languages.forEach(function(item) {
                     panel.appendChild(makeLink(item,"display:flex;align-items:center;min-height:52px;padding:0 16px;border-radius:10px;background:#282d37;color:#f3f6fc!important;text-decoration:none!important;font-weight:700;cursor:pointer;pointer-events:auto"));
@@ -7985,6 +8157,39 @@ class MainActivity : ComponentActivity() {
         var searchQuery by remember { mutableStateOf("") }
         var directMediaUrl by remember { mutableStateOf("") }
         var directMediaMessage by remember { mutableStateOf("") }
+        var trackedDirectDownloads by remember(browserContext) {
+            mutableStateOf(loadCompletedDirectMediaDownloads(browserContext))
+        }
+        fun offerWebMediaActions(rawUrl: String, title: String, contentDisposition: String = "", mimeType: String = "") {
+            val error = directMediaPlayerUrlError(rawUrl)
+            if (error != null) {
+                Toast.makeText(browserContext, error, Toast.LENGTH_LONG).show()
+                return
+            }
+            val guessedName = android.webkit.URLUtil.guessFileName(rawUrl, contentDisposition, mimeType)
+            val shownTitle = title.takeIf { it.isNotBlank() && !it.equals("download", true) } ?: guessedName
+            android.app.AlertDialog.Builder(browserContext)
+                .setTitle(shownTitle)
+                .setMessage("Play this link in K-Tele or download it for later?")
+                .setPositiveButton("Play in app") { _, _ ->
+                    if (!openDirectMediaPlayer(browserContext, rawUrl)) {
+                        Toast.makeText(browserContext, "Could not open the in-app player.", Toast.LENGTH_LONG).show()
+                    }
+                }
+                .setNegativeButton("Download") { _, _ ->
+                    val id = enqueueWebMediaDownload(browserContext, rawUrl, contentDisposition, mimeType)
+                    if (id != null) {
+                        rememberDirectMediaDownload(browserContext, id)
+                        trackedDirectDownloads = loadCompletedDirectMediaDownloads(browserContext)
+                        Toast.makeText(browserContext, "Download started.", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(browserContext, "Could not start the download.", Toast.LENGTH_LONG).show()
+                    }
+                }
+                .setNeutralButton("Cancel", null)
+                .show()
+        }
+
         val localMediaPicker = rememberLauncherForActivityResult(
             contract = ActivityResultContracts.OpenDocument()
         ) { uri ->
@@ -8248,7 +8453,7 @@ class MainActivity : ComponentActivity() {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 onClick = {
-                                    val error = directMediaUrlError(directMediaUrl)
+                                    val error = directMediaPlayerUrlError(directMediaUrl)
                                     if (error != null) directMediaMessage = error
                                     else directMediaMessage = if (openDirectMediaPlayer(browserContext, directMediaUrl)) "Opening in the in-app VLC player…" else "Could not open the VLC player."
                                 },
@@ -8258,7 +8463,16 @@ class MainActivity : ComponentActivity() {
                                 onClick = {
                                     val error = directMediaUrlError(directMediaUrl, includeImages = true)
                                     if (error != null) directMediaMessage = error
-                                    else directMediaMessage = if (enqueueDirectMediaDownload(browserContext, directMediaUrl) != null) "Download started. Check Android notifications." else "Could not start the download."
+                                    else {
+                                        val downloadId = enqueueDirectMediaDownload(browserContext, directMediaUrl)
+                                        if (downloadId != null) {
+                                            rememberDirectMediaDownload(browserContext, downloadId)
+                                            trackedDirectDownloads = loadCompletedDirectMediaDownloads(browserContext)
+                                            directMediaMessage = "Download started. Check Android notifications."
+                                        } else {
+                                            directMediaMessage = "Could not start the download."
+                                        }
+                                    }
                                 },
                                 modifier = Modifier.weight(1f)
                             ) { Text("Download") }
@@ -8281,6 +8495,45 @@ class MainActivity : ComponentActivity() {
                             onClick = { localMediaPicker.launch(arrayOf("video/*", "audio/*", "image/*")) },
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("Choose downloaded file") }
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Downloaded files", style = MaterialTheme.typography.titleSmall)
+                            Spacer(modifier = Modifier.weight(1f))
+                            TextButton(onClick = { trackedDirectDownloads = loadCompletedDirectMediaDownloads(browserContext) }) {
+                                Text("Refresh")
+                            }
+                        }
+                        if (trackedDirectDownloads.isEmpty()) {
+                            Text(
+                                "Completed files downloaded here will appear in this list.",
+                                color = Color(0xFFB9C2D0),
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        } else {
+                            trackedDirectDownloads.forEach { download ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(download.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            download.mimeType.ifBlank { "Downloaded media" },
+                                            color = Color(0xFFB9C2D0),
+                                            style = MaterialTheme.typography.bodySmall
+                                        )
+                                    }
+                                    Button(onClick = {
+                                        directMediaMessage = if (openDownloadedDirectMedia(browserContext, download)) {
+                                            if (isPlayableDirectDownload(download)) "Opening downloaded file in a media player…"
+                                            else "Opening downloaded file…"
+                                        } else {
+                                            "No compatible app could open this downloaded file."
+                                        }
+                                    }) { Text(if (isPlayableDirectDownload(download)) "Play" else "Open") }
+                                }
+                            }
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.height(16.dp))
@@ -8479,12 +8732,47 @@ class MainActivity : ComponentActivity() {
                             fun playTorrent(url: String) {
                                 runOnUiThread { playTorrentSource(url) }
                             }
+
+                            @JavascriptInterface
+                            fun playDirectMedia(url: String) {
+                                runOnUiThread {
+                                    val error = directMediaPlayerUrlError(url)
+                                    if (error != null) Toast.makeText(browserContext, error, Toast.LENGTH_LONG).show()
+                                    else if (!openDirectMediaPlayer(browserContext, url)) {
+                                        Toast.makeText(browserContext, "Could not open the in-app player.", Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            }
+
+                            @JavascriptInterface
+                            fun downloadDirectMedia(url: String) {
+                                runOnUiThread {
+                                    val error = directMediaUrlError(url)
+                                    if (error != null) {
+                                        Toast.makeText(browserContext, error, Toast.LENGTH_LONG).show()
+                                    } else {
+                                        val downloadId = enqueueDirectMediaDownload(browserContext, url)
+                                        if (downloadId != null) {
+                                            rememberDirectMediaDownload(browserContext, downloadId)
+                                            trackedDirectDownloads = loadCompletedDirectMediaDownloads(browserContext)
+                                            Toast.makeText(browserContext, "Download started.", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            Toast.makeText(browserContext, "Could not start the download.", Toast.LENGTH_LONG).show()
+                                        }
+                                    }
+                                }
+                            }
+
+                            @JavascriptInterface
+                            fun showWebMediaActions(url: String, title: String) {
+                                runOnUiThread { offerWebMediaActions(url, title) }
+                            }
                         }, "KTeleTorrent")
                         setDownloadListener { url, _, contentDisposition, mimeType, _ ->
                             val isTorrentDownload =
                                 mimeType.equals("application/x-bittorrent", ignoreCase = true) ||
                                     contentDisposition?.contains(".torrent", ignoreCase = true) == true
-                            if (isTorrentDownload) playTorrentSource(url, assumeTorrent = true) else showTorrentSource(url)
+                            if (isTorrentDownload) playTorrentSource(url, assumeTorrent = true) else offerWebMediaActions(url, contentDisposition.orEmpty(), contentDisposition.orEmpty(), mimeType.orEmpty())
                         }
                         webViewClient = object : WebViewClient() {
                             // shouldInterceptRequest runs on a background thread, where
@@ -8635,6 +8923,7 @@ class MainActivity : ComponentActivity() {
                                 urlText = url
                                 pageLoading = false
                                 view.evaluateJavascript(TORRENT_LINK_HOOK, null)
+                                view.evaluateJavascript(WEB_DOWNLOAD_CHOICE_HOOK, null)
                                 if (mediaOnlySiteSession) view.evaluateJavascript(LANGUAGE_CATEGORY_MENU_HOOK, null)
                                 if (!mediaOnlySiteRequestMode.get()) {
                                     view.evaluateJavascript(POPUP_BLOCKER_HOOK, null)
