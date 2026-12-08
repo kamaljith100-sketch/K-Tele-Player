@@ -8296,7 +8296,7 @@ class MainActivity : ComponentActivity() {
             mutableStateOf(loadCompletedDirectMediaDownloads(browserContext))
         }
         var browserView by remember { mutableStateOf<WebView?>(null) }
-        fun offerWebMediaActions(rawUrl: String, title: String, contentDisposition: String = "", mimeType: String = "") {
+        fun offerWebMediaActions(rawUrl: String, title: String, contentDisposition: String = "", mimeType: String = "", forcePlay: Boolean = false) {
             val error = directMediaPlayerUrlError(rawUrl)
             if (error != null) {
                 Toast.makeText(browserContext, error, Toast.LENGTH_LONG).show()
@@ -8322,9 +8322,9 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 .setNeutralButton("Cancel", null)
-            if (isPlayableWebMedia(shownTitle, mimeType)) {
+            if (forcePlay || isPlayableWebMedia(shownTitle, mimeType)) {
                 dialog.setPositiveButton("Play in app") { _, _ ->
-                    if (!openDirectMediaPlayer(browserContext, rawUrl)) {
+                    if (!openDirectMediaPlayer(browserContext, rawUrl, browserView?.url.orEmpty(), browserView?.settings?.userAgentString.orEmpty())) {
                         Toast.makeText(browserContext, "Could not open the in-app player.", Toast.LENGTH_LONG).show()
                     }
                 }
@@ -8968,7 +8968,7 @@ class MainActivity : ComponentActivity() {
                             val isTorrentDownload =
                                 mimeType.equals("application/x-bittorrent", ignoreCase = true) ||
                                     contentDisposition?.contains(".torrent", ignoreCase = true) == true
-                            if (isTorrentDownload) playTorrentSource(url, assumeTorrent = true) else offerWebMediaActions(url, "", contentDisposition.orEmpty(), mimeType.orEmpty())
+                            if (isTorrentDownload) playTorrentSource(url, assumeTorrent = true) else offerWebMediaActions(url, "", contentDisposition.orEmpty(), mimeType.orEmpty(), forcePlay = true)
                         }
                         webViewClient = object : WebViewClient() {
                             // shouldInterceptRequest runs on a background thread, where
