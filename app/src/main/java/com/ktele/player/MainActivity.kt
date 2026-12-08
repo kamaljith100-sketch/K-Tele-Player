@@ -2475,6 +2475,29 @@ private const val DVDPLAY_BRANDING_HOOK = """
     if (host !== "dvdplay.support" && !host.endsWith(".dvdplay.support")) return;
     if (window.__kteleDvdplayBranding) return;
     window.__kteleDvdplayBranding = true;
+    var themeStyle = document.getElementById("ktele-kuniverse-theme");
+    if (!themeStyle) {
+        themeStyle = document.createElement("style");
+        themeStyle.id = "ktele-kuniverse-theme";
+        themeStyle.textContent = [
+            ':root{color-scheme:dark;--ku-bg:#080d18;--ku-panel:#131d2c;--ku-cyan:#47dff1;--ku-violet:#9d7aff;--ku-gold:#ffc857}',
+            'html,body{background-color:var(--ku-bg)!important;color:#edf5ff!important}',
+            'body{background-image:radial-gradient(ellipse at 15% 0%,rgba(71,223,241,.12),transparent 45%),radial-gradient(ellipse at 90% 15%,rgba(157,122,255,.13),transparent 42%),linear-gradient(160deg,#080d18,#0c1424 60%,#101728)!important}',
+            'header,.site-header,.navbar,nav{background:linear-gradient(100deg,#111b2d,#1b1d38)!important;color:#f6f8ff!important;border-bottom:1px solid rgba(71,223,241,.45)!important;box-shadow:0 6px 20px rgba(0,0,0,.32)!important}',
+            'footer,.site-footer,[class*="footer"]{background:linear-gradient(100deg,#111a2a,#201b3a)!important;color:#dce7f6!important;border-top:1px solid rgba(71,223,241,.35)!important}',
+            'main,.main,.content,.page,.container,#main{background-color:transparent!important;color:#edf5ff!important}',
+            'h1,h2,h3,h4{color:#f4f7ff!important}',
+            'a{color:#69e4f3!important}',
+            '[class*="card"],[class*="movie"],[class*="item"],article,.download-box,.details-box{background:linear-gradient(145deg,rgba(23,36,54,.96),rgba(13,21,36,.98))!important;color:#edf5ff!important;border:1px solid rgba(71,223,241,.2)!important;border-radius:15px!important;box-shadow:0 10px 26px rgba(0,0,0,.24)!important}',
+            '.breadcrumb,[class*="breadcrumb"]{background:rgba(19,29,44,.86)!important;color:#dce7f6!important;border:1px solid rgba(157,122,255,.25)!important;border-radius:12px!important}',
+            '.hero,.banner,[class*="collection"],[class*="banner"]{background:linear-gradient(110deg,rgba(18,38,54,.98),rgba(35,26,62,.96))!important;color:#f4f7ff!important;border-color:rgba(71,223,241,.48)!important;border-radius:18px!important}',
+            'button,.btn,a.btn,input[type="button"],input[type="submit"],[class*="button"]{background:linear-gradient(105deg,#37d5ec,#8f73f4)!important;color:#081321!important;border:0!important;border-radius:12px!important;box-shadow:0 5px 16px rgba(71,223,241,.2)!important}',
+            'img[data-k-universe-rebrand="true"]{height:32px!important;max-width:120px!important;object-fit:contain!important;vertical-align:middle!important}',
+            '::selection{background:#47dff1;color:#081321}'
+        ].join("\n");
+        (document.head || document.documentElement).appendChild(themeStyle);
+    }
+
     var logoUrl = "file:///android_res/drawable/k_universe_emblem.png";
     function brandPattern() { return new RegExp("DVD[ ._-]*Play(?:[ ._-]*(?:Support|Expert))?", "ig"); }
     function replaceText(node) {
