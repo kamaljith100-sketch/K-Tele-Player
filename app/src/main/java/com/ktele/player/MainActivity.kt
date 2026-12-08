@@ -7487,26 +7487,6 @@ class MainActivity : ComponentActivity() {
                 }
             )
 
-            Spacer(modifier = Modifier.height(20.dp))
-            Text("Movie links", color = Color.White, fontSize = 22.sp)
-            Spacer(modifier = Modifier.height(10.dp))
-            val movieLinks = listOf(
-                "Malayalam Movies" to "https://dvdplay.support/Malayalam-full-movies-download/",
-                "Malayalam 2026" to "https://dvdplay.support/Malayalam_2026.html",
-                "Tamil Movies" to "https://dvdplay.support/Tamil-full-movies-download/",
-                "Hindi Movies" to "https://dvdplay.support/Hindi-full-movies-download/",
-                "English Movies" to "https://dvdplay.support/English-full-movies-download/",
-                "Telugu Movies" to "https://dvdplay.support/Telugu-full-movies-download/",
-                "Kannada Movies" to "https://dvdplay.support/Kannada-full-movies-download/"
-            )
-            movieLinks.forEach { (label, url) ->
-                Button(
-                    onClick = { openMovieSite(url) },
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
-                ) {
-                    Text(label)
-                }
-            }
 
         }
     }
@@ -7879,6 +7859,15 @@ class MainActivity : ComponentActivity() {
             "Netflix Movies" to "netflix-movies",
             "Netflix Series" to "netflix-series"
         )
+        val movieSiteLinks = listOf(
+            "Malayalam Movies" to "https://dvdplay.support/Malayalam-full-movies-download/",
+            "Malayalam 2026" to "https://dvdplay.support/Malayalam_2026.html",
+            "Tamil Movies" to "https://dvdplay.support/Tamil-full-movies-download/",
+            "Hindi Movies" to "https://dvdplay.support/Hindi-full-movies-download/",
+            "English Movies" to "https://dvdplay.support/English-full-movies-download/",
+            "Telugu Movies" to "https://dvdplay.support/Telugu-full-movies-download/",
+            "Kannada Movies" to "https://dvdplay.support/Kannada-full-movies-download/"
+        )
         val languageCategoryLinks = listOf(
             "Tamil" to "https://www.1tamilmv.fr/index.php?/forums/forum/11-web-hd-itunes-hd-bluray/",
             "Telugu" to "https://www.1tamilmv.fr/index.php?/forums/forum/24-web-hd-itunes-hd-bluray/",
@@ -8022,7 +8011,7 @@ class MainActivity : ComponentActivity() {
             urlText = target
             browserStartUrl = target
             mediaOnlySiteKind = when { isTamilMvPage(target) -> "tamil"; isMovieRulzPage(target) -> "movierulz"; else -> "" }
-            mediaOnlySiteSession = true
+            mediaOnlySiteSession = isMediaOnlySitePage(target)
             mediaOnlySiteRequestMode.set(true)
             fullPageOverride = false
             linksPhotosOnly = mediaOnlySiteSession
@@ -8106,6 +8095,23 @@ class MainActivity : ComponentActivity() {
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text("Movie links", style = MaterialTheme.typography.titleMedium)
+                        Spacer(modifier = Modifier.height(10.dp))
+                        movieSiteLinks.forEach { (label, url) ->
+                            Button(
+                                onClick = { openUrl(url, null) },
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                            ) {
+                                Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Card(modifier = Modifier.fillMaxWidth()) {
