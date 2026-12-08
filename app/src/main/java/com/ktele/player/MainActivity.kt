@@ -7904,12 +7904,13 @@ class MainActivity : ComponentActivity() {
         var urlText by remember(initialUrl) { mutableStateOf(initialUrl) }
         var searchQuery by remember { mutableStateOf("") }
         var pageError by remember(initialUrl) { mutableStateOf<String?>(null) }
+        var pageLoading by remember(initialUrl) { mutableStateOf(true) }
         var browserStartUrl by remember(initialUrl) { mutableStateOf(initialUrl) }
         var browserHome by remember(initialUrl) { mutableStateOf(selectedBrowserUrl == null) }
         var browserView by remember { mutableStateOf<WebView?>(null) }
-        var linksPhotosOnly by remember(initialUrl) { mutableStateOf(true) }
-        var mediaOnlySiteSession by remember(initialUrl) { mutableStateOf(true) }
-        val mediaOnlySiteRequestMode = remember(initialUrl) { java.util.concurrent.atomic.AtomicBoolean(true) }
+        var linksPhotosOnly by remember(initialUrl) { mutableStateOf(false) }
+        var mediaOnlySiteSession by remember(initialUrl) { mutableStateOf(isMediaOnlySitePage(initialUrl)) }
+        val mediaOnlySiteRequestMode = remember(initialUrl) { java.util.concurrent.atomic.AtomicBoolean(isMediaOnlySitePage(initialUrl)) }
         var mediaOnlySiteKind by remember(initialUrl) { mutableStateOf(when { isTamilMvPage(initialUrl) -> "tamil"; isMovieRulzPage(initialUrl) -> "movierulz"; else -> "" }) }
         var fullPageOverride by remember(initialUrl) { mutableStateOf(false) }
 
@@ -8239,6 +8240,10 @@ class MainActivity : ComponentActivity() {
 
                 }
 
+                if (pageLoading) {
+                    androidx.compose.material3.LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+
                 if (pageError != null) {
                     Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
                         Text(pageError.orEmpty(), color = MaterialTheme.colorScheme.error)
@@ -8325,6 +8330,7 @@ class MainActivity : ComponentActivity() {
 
                             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                                 currentPageUrl = url
+                                pageLoading = true
                                 if (isTamilMvPage(url)) mediaOnlySiteKind = "tamil"
                                 else if (isMovieRulzPage(url)) mediaOnlySiteKind = "movierulz"
                                 if (isMediaOnlySitePage(url)) {
@@ -8344,6 +8350,7 @@ class MainActivity : ComponentActivity() {
                                 error: WebResourceError
                             ) {
                                 if (request.isForMainFrame) {
+                                    pageLoading = false
                                     pageError = "Could not load this page. Check your connection and try again."
                                 }
                                 super.onReceivedError(view, request, error)
@@ -8355,6 +8362,7 @@ class MainActivity : ComponentActivity() {
                                 errorResponse: WebResourceResponse
                             ) {
                                 if (request.isForMainFrame) {
+                                    pageLoading = false
                                     pageError = "The server returned HTTP " + errorResponse.statusCode + ". Try again or open in your browser."
                                 }
                                 super.onReceivedHttpError(view, request, errorResponse)
@@ -8448,11 +8456,32 @@ class MainActivity : ComponentActivity() {
                                 url: String
                             ) {
                                 urlText = url
+                                pageLoading = false
                                 view.evaluateJavascript(TORRENT_LINK_HOOK, null)
                                 if (mediaOnlySiteSession) view.evaluateJavascript(LANGUAGE_CATEGORY_MENU_HOOK, null)
                                 if (!mediaOnlySiteRequestMode.get()) {
                                     view.evaluateJavascript(POPUP_BLOCKER_HOOK, null)
                                     view.evaluateJavascript(PROMOTIONAL_LANDING_BLOCK_HOOK, null)
+                                    view.evaluateJavascript("""
+                                        (function() {
+                                            if (window.__kteleSameWindowNavigation) return;
+                                            window.__kteleSameWindowNavigation = true;
+                                            document.addEventListener('click', function(event) {
+                                                var node = event.target;
+                                                var link = node && node.closest ? node.closest('a[target]') : null;
+                                                if (link && link.target && link.target.toLowerCase() !== '_self') link.target = '_self';
+                                            }, true);
+                                            document.addEventListener('submit', function(event) {
+                                                var form = event.target;
+                                                if (form && form.target && form.target.toLowerCase() !== '_self') form.target = '_self';
+                                            }, true);
+                                            window.open = function(url) {
+                                                if (url) window.location.href = url;
+                                                return window;
+                                            };
+                                        })();
+                                    """.trimIndent(), null)
+                                    if (linksPhotosOnly && mediaOnlySiteSession)
                                     if (linksPhotosOnly && mediaOnlySiteSession) applyLinksPhotosOnly(view)
                                     if (!isAutoEmbedUrl(url)) view.evaluateJavascript(AD_CLEANUP_HOOK, null)
                                 }
