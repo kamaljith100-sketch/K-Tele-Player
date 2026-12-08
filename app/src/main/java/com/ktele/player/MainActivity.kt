@@ -36,6 +36,8 @@ import android.webkit.WebSettings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -1395,6 +1397,17 @@ private fun openDirectMediaPlayer(context: Context, rawUrl: String): Boolean {
         if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
     }.isSuccess
+}
+
+private fun openDirectMediaWithExternalApp(context: Context, rawUrl: String): Boolean {
+    if (directMediaUrlError(rawUrl, includeImages = true) != null) return false
+    val uri = Uri.parse(rawUrl.trim())
+    val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, directMediaMimeType(rawUrl))
+    }
+    val chooser = Intent.createChooser(viewIntent, "Open with")
+    if (context !is Activity) chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    return runCatching { context.startActivity(chooser) }.isSuccess
 }
 
 private fun copyMusicDownloadLink(context: Context, song: KUniverseSong, streamUrl: String): Boolean {
@@ -7972,6 +7985,25 @@ class MainActivity : ComponentActivity() {
         var searchQuery by remember { mutableStateOf("") }
         var directMediaUrl by remember { mutableStateOf("") }
         var directMediaMessage by remember { mutableStateOf("") }
+        val localMediaPicker = rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.OpenDocument()
+        ) { uri ->
+            if (uri == null) {
+                directMediaMessage = "No file selected."
+            } else {
+                val mimeType = browserContext.contentResolver.getType(uri) ?: "*/*"
+                val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, mimeType)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                val chooser = Intent.createChooser(viewIntent, "Open with")
+                directMediaMessage = if (runCatching { browserContext.startActivity(chooser) }.isSuccess) {
+                    "Opening selected file in an external app…"
+                } else {
+                    "No compatible external app was found. Install a media player and try again."
+                }
+            }
+        }
         var pageError by remember(initialUrl) { mutableStateOf<String?>(null) }
         var pageLoading by remember(initialUrl) { mutableStateOf(true) }
         var browserStartUrl by remember(initialUrl) { mutableStateOf(initialUrl) }
@@ -8231,6 +8263,24 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier.weight(1f)
                             ) { Text("Download") }
                         }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Button(
+                            onClick = {
+                                val error = directMediaUrlError(directMediaUrl, includeImages = true)
+                                if (error != null) directMediaMessage = error
+                                else directMediaMessage = if (openDirectMediaWithExternalApp(browserContext, directMediaUrl)) {
+                                    "Opening with an external app…"
+                                } else {
+                                    "No compatible external app could open this direct media URL."
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Open URL with another app") }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Button(
+                            onClick = { localMediaPicker.launch(arrayOf("video/*", "audio/*", "image/*")) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Choose downloaded file") }
                     }
                 }
                 Spacer(modifier = Modifier.height(16.dp))
