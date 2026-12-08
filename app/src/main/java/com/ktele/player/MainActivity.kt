@@ -3777,6 +3777,16 @@ private const val MUSIC_BRANDING_HOOK = """
     """
     
 @Composable
+private fun KUniverseLogo(modifier: Modifier = Modifier.size(48.dp)) {
+    Image(
+        painter = painterResource(id = R.drawable.k_universe_emblem),
+        contentDescription = "K Universe logo",
+        contentScale = ContentScale.Fit,
+        modifier = modifier
+    )
+}
+
+@Composable
 private fun AppLogo(
     modifier: Modifier = Modifier.size(96.dp)
 ) {
@@ -8434,15 +8444,19 @@ class MainActivity : ComponentActivity() {
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 24.dp)
             ) {
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    AppLogo(modifier = Modifier.size(36.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().background(Color(0xFF101B2B)).padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    KUniverseLogo(modifier = Modifier.size(40.dp))
+                    Text("K Universe", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     Spacer(modifier = Modifier.weight(1f))
                     TextButton(onClick = { goBrowserBack() }) { Text("Back") }
                     TextButton(onClick = { goBrowserHome() }) { Text("Home") }
                 }
-                AppLogo(
+                KUniverseLogo(
                     modifier = Modifier
-                        .size(96.dp)
+                        .size(72.dp)
                         .align(Alignment.CenterHorizontally)
                 )
                 Spacer(modifier = Modifier.height(24.dp))
@@ -8700,10 +8714,11 @@ class MainActivity : ComponentActivity() {
                     .padding(0.dp)
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().background(Color(0xFF101B2B)).padding(horizontal = 8.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    AppLogo(modifier = Modifier.size(36.dp).clickable { goBrowserHome() })
+                    KUniverseLogo(modifier = Modifier.size(40.dp).clickable { goBrowserHome() })
+                    Text("K Universe", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
                     TextButton(onClick = { goBrowserBack() }) { Text("Back") }
                     TextButton(onClick = { goBrowserHome() }) { Text("Home") }
                     Spacer(modifier = Modifier.weight(1f))
