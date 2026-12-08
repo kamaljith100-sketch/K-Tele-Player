@@ -8831,7 +8831,48 @@ class MainActivity : ComponentActivity() {
                 Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                     AndroidView(
                 factory = { viewContext ->
-                    WebView(viewContext).apply {
+                    val density = viewContext.resources.displayMetrics.density
+                    fun dp(value: Int) = (value * density).toInt()
+                    val toolbarHeight = dp(64)
+                    val container = android.widget.FrameLayout(viewContext)
+                    val toolbar = android.widget.LinearLayout(viewContext).apply {
+                        orientation = android.widget.LinearLayout.HORIZONTAL
+                        gravity = android.view.Gravity.CENTER_VERTICAL
+                        setPadding(dp(8), 0, dp(4), 0)
+                        setBackgroundColor(android.graphics.Color.parseColor("#351253"))
+                        elevation = dp(6).toFloat()
+                    }
+                    val logoView = android.widget.ImageView(viewContext).apply {
+                        setImageResource(R.drawable.k_universe_emblem)
+                        scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                    }
+                    toolbar.addView(logoView, android.widget.LinearLayout.LayoutParams(dp(34), dp(34)))
+                    val titleView = android.widget.TextView(viewContext).apply {
+                        text = "K Universe"
+                        setTextColor(android.graphics.Color.WHITE)
+                        textSize = 13f
+                        typeface = android.graphics.Typeface.DEFAULT_BOLD
+                        setPadding(dp(4), 0, dp(4), 0)
+                    }
+                    toolbar.addView(titleView, android.widget.LinearLayout.LayoutParams(android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, android.widget.LinearLayout.LayoutParams.MATCH_PARENT))
+                    toolbar.addView(android.view.View(viewContext), android.widget.LinearLayout.LayoutParams(0, 1, 1f))
+                    fun addAction(label: String, action: () -> Unit) {
+                        val actionView = android.widget.TextView(viewContext).apply {
+                            text = label
+                            setTextColor(android.graphics.Color.WHITE)
+                            textSize = 12f
+                            gravity = android.view.Gravity.CENTER
+                            isClickable = true
+                            isFocusable = true
+                            setPadding(dp(7), 0, dp(7), 0)
+                            setOnClickListener { action() }
+                        }
+                        toolbar.addView(actionView, android.widget.LinearLayout.LayoutParams(android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, android.widget.LinearLayout.LayoutParams.MATCH_PARENT))
+                    }
+                    addAction("Back") { goBrowserBack() }
+                    addAction("Home") { goBrowserHome() }
+                    addAction("Refresh") { browserView?.reload() }
+                    val webView = WebView(viewContext).apply {
                         settings.javaScriptEnabled = true
                         settings.javaScriptCanOpenWindowsAutomatically = false
                         settings.setSupportMultipleWindows(false)
@@ -8843,6 +8884,14 @@ class MainActivity : ComponentActivity() {
                         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                         settings.allowContentAccess = true
                         settings.allowFileAccess = true
+                        setPadding(0, toolbarHeight, 0, 0)
+                        clipToPadding = true
+                        addJavascriptInterface(object {
+                            @JavascriptInterface
+                            fun setMediaPlaying(playing: Boolean) {
+                                runOnUiThread { toolbar.visibility = if (playing) android.view.View.GONE else android.view.View.VISIBLE }
+                            }
+                        }, "KTeleBrowserUi")
                         settings.cacheMode = WebSettings.LOAD_DEFAULT
                         settings.userAgentString = settings.userAgentString
                             .replace("; wv", "")
@@ -8930,6 +8979,7 @@ class MainActivity : ComponentActivity() {
                             }
 
                             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                                runOnUiThread { toolbar.visibility = android.view.View.VISIBLE }
                                 currentPageUrl = url
                                 pageLoading = true
                                 if (isTamilMvPage(url)) mediaOnlySiteKind = "tamil"
@@ -9061,6 +9111,19 @@ class MainActivity : ComponentActivity() {
                                 view.evaluateJavascript(TORRENT_LINK_HOOK, null)
                                 view.evaluateJavascript(WEB_DOWNLOAD_CHOICE_HOOK, null)
                                 view.evaluateJavascript(DVDPLAY_BRANDING_HOOK, null)
+                                view.evaluateJavascript("""
+                                    (function() {
+                                        function notifyState() {
+                                            var active = !!document.fullscreenElement || Array.from(document.querySelectorAll('video,audio')).some(function(media) { return !media.paused && !media.ended; });
+                                            if (window.KTeleBrowserUi) window.KTeleBrowserUi.setMediaPlaying(active);
+                                        }
+                                        document.addEventListener('play', notifyState, true);
+                                        document.addEventListener('pause', notifyState, true);
+                                        document.addEventListener('ended', notifyState, true);
+                                        document.addEventListener('fullscreenchange', notifyState);
+                                        notifyState();
+                                    })();
+                                """.trimIndent(), null)
                                 if (mediaOnlySiteSession) view.evaluateJavascript(LANGUAGE_CATEGORY_MENU_HOOK, null)
                                 if (!mediaOnlySiteRequestMode.get()) {
                                     view.evaluateJavascript(POPUP_BLOCKER_HOOK, null)
@@ -9097,24 +9160,16 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
-                        loadUrl(browserStartUrl)
-                        browserView = this
                     }
+                    container.addView(webView, android.widget.FrameLayout.LayoutParams(android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.widget.FrameLayout.LayoutParams.MATCH_PARENT))
+                    container.addView(toolbar, android.widget.FrameLayout.LayoutParams(android.widget.FrameLayout.LayoutParams.MATCH_PARENT, toolbarHeight, android.view.Gravity.TOP))
+                    webView.loadUrl(browserStartUrl)
+                    browserView = webView
+                    container
                 },
-                    modifier = Modifier.fillMaxSize().padding(top = 64.dp)
+                    modifier = Modifier.fillMaxSize()
                     )
-                    Row(
-                        modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().height(64.dp)
-                            .background(Color(0xFF351253)).padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        KUniverseLogo(modifier = Modifier.size(34.dp))
-                        Text("K Universe", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
-                        Spacer(modifier = Modifier.weight(1f))
-                        TextButton(onClick = { goBrowserBack() }) { Text("Back", color = Color.White, fontSize = 12.sp) }
-                        TextButton(onClick = { goBrowserHome() }) { Text("Home", color = Color.White, fontSize = 12.sp) }
-                        TextButton(onClick = { browserView?.reload() }) { Text("Refresh", color = Color.White, fontSize = 12.sp) }
-                    }
+
                 }
             }
         }
