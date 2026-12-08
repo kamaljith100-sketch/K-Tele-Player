@@ -1525,11 +1525,17 @@ private fun enqueueWebMediaDownload(
     return runCatching { manager.enqueue(request) }.getOrNull()
 }
 
-private fun openDirectMediaPlayer(context: Context, rawUrl: String): Boolean {
+private fun openDirectMediaPlayer(
+    context: Context,
+    rawUrl: String,
+    referer: String = "",
+    userAgent: String = android.webkit.WebSettings.getDefaultUserAgent(context)
+): Boolean {
     if (directMediaPlayerUrlError(rawUrl) != null) return false
     val value = rawUrl.trim()
+    val safeReferer = runCatching { Uri.parse(referer).buildUpon().clearQuery().fragment(null).build().toString() }.getOrDefault("")
     return runCatching {
-        TorrentVlcSession.openDirect(value, directMediaFileName(value))
+        TorrentVlcSession.openDirect(value, directMediaFileName(value), safeReferer, userAgent)
         val intent = Intent(context, TorrentVlcPlayerActivity::class.java)
         if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
@@ -8607,7 +8613,7 @@ class MainActivity : ComponentActivity() {
                                 onClick = {
                                     val error = directMediaPlayerUrlError(directMediaUrl)
                                     if (error != null) directMediaMessage = error
-                                    else directMediaMessage = if (openDirectMediaPlayer(browserContext, directMediaUrl)) "Opening in the in-app VLC player…" else "Could not open the VLC player."
+                                    else directMediaMessage = if (openDirectMediaPlayer(browserContext, directMediaUrl, urlText, android.webkit.WebSettings.getDefaultUserAgent(browserContext))) "Opening in the in-app VLC player…" else "Could not open the VLC player."
                                 },
                                 modifier = Modifier.weight(1f)
                             ) { Text("Watch") }
@@ -8928,7 +8934,7 @@ class MainActivity : ComponentActivity() {
                                 runOnUiThread {
                                     val error = directMediaPlayerUrlError(url)
                                     if (error != null) Toast.makeText(browserContext, error, Toast.LENGTH_LONG).show()
-                                    else if (!openDirectMediaPlayer(browserContext, url)) {
+                                    else if (!openDirectMediaPlayer(browserContext, url, urlText, android.webkit.WebSettings.getDefaultUserAgent(browserContext))) {
                                         Toast.makeText(browserContext, "Could not open the in-app player.", Toast.LENGTH_LONG).show()
                                     }
                                 }
