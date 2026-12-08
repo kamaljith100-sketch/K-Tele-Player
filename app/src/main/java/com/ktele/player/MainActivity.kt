@@ -2439,6 +2439,38 @@ class TorrentDataSource(
         }
     }
 }
+private const val WEB_DOWNLOAD_CHOICE_HOOK = """
+(function() {
+    if (window.__kteleWebDownloadChoice) return;
+    window.__kteleWebDownloadChoice = true;
+    var mediaExtensions = ["mp4", "m4v", "mkv", "webm", "mov", "avi", "3gp", "mp3", "m4a", "aac", "wav", "flac", "ogg", "opus", "m3u8", "mpd"];
+    document.addEventListener("click", function(event) {
+        var node = event.target && event.target.closest ? event.target.closest("a,button,[role=button]") : null;
+        if (!node || (node.closest && node.closest("#ktele-language-category-menu"))) return;
+        var raw = node.getAttribute("href") || node.getAttribute("data-download-url") || node.getAttribute("data-href") || node.getAttribute("data-url");
+        if (!raw || raw === "#") return;
+        var target;
+        try { target = new URL(raw, window.location.href); } catch (error) { return; }
+        if (target.protocol !== "http:" && target.protocol !== "https:") return;
+        var path = target.pathname.toLowerCase();
+        if (path.endsWith(".torrent")) return;
+        var label = String(node.innerText || node.textContent || node.getAttribute("aria-label") || "").trim().toLowerCase();
+        var extension = path.substring(path.lastIndexOf(".") + 1);
+        var mediaFile = mediaExtensions.indexOf(extension) >= 0;
+        var relevant = node.hasAttribute("download") || mediaFile ||
+            label.indexOf("download") >= 0 || label.indexOf("watch") >= 0 ||
+            label.indexOf("play") >= 0 || label.indexOf("stream") >= 0 || label.indexOf("video") >= 0;
+        if (!relevant) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        var bridge = window.KTeleTorrent;
+        if (bridge && typeof bridge.showWebMediaActions === "function") {
+            bridge.showWebMediaActions(target.href, label);
+        }
+    }, true);
+})();
+"""
+
 private const val TORRENT_LINK_HOOK = """
 (function() {
     if (window.__kteleTorrentHook) return;
@@ -8891,6 +8923,7 @@ class MainActivity : ComponentActivity() {
                                 urlText = url
                                 pageLoading = false
                                 view.evaluateJavascript(TORRENT_LINK_HOOK, null)
+                                view.evaluateJavascript(WEB_DOWNLOAD_CHOICE_HOOK, null)
                                 if (mediaOnlySiteSession) view.evaluateJavascript(LANGUAGE_CATEGORY_MENU_HOOK, null)
                                 if (!mediaOnlySiteRequestMode.get()) {
                                     view.evaluateJavascript(POPUP_BLOCKER_HOOK, null)
