@@ -6,9 +6,11 @@ import android.content.Context
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -43,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -413,7 +416,9 @@ fun StremioCatalogScreen(initialCatalogId: String? = null, onBack: () -> Unit, o
     }
 
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier = Modifier.fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Color(0xFF070A12), Color(0xFF111827), Color(0xFF080B13))))
+            .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
@@ -477,19 +482,38 @@ fun StremioCatalogScreen(initialCatalogId: String? = null, onBack: () -> Unit, o
                 }
             }
             if (!loadingCatalog && titles.isEmpty() && error.isEmpty()) Text(if (submittedSearch.isNotBlank()) "No movies or series found for \"$submittedSearch\"." else "No titles in this category yet.", color = Color(0xFFB9C2D0))
-            titles.take(80).forEach { title ->
-                Card(modifier = Modifier.fillMaxWidth().clickable { selectTitle(title) }, colors = CardDefaults.cardColors(containerColor = Color(0xFF1B1B1F))) {
-                    Row(modifier = Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (!title.poster.isNullOrBlank()) {
-                            AsyncImage(model = title.poster, contentDescription = title.name, modifier = Modifier.size(width = 52.dp, height = 76.dp).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
-                            Spacer(modifier = Modifier.width(12.dp))
+            titles.take(80).chunked(2).forEach { rowTitles ->
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    rowTitles.forEach { title ->
+                        Card(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(18.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFF131A28))
+                        ) {
+                            Column(modifier = Modifier.padding(9.dp)) {
+                                if (!title.poster.isNullOrBlank()) {
+                                    AsyncImage(
+                                        model = title.poster,
+                                        contentDescription = title.name + " poster",
+                                        modifier = Modifier.fillMaxWidth().height(218.dp).clip(RoundedCornerShape(13.dp)).clickable { selectTitle(title) },
+                                        contentScale = ContentScale.Crop
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth().height(218.dp).clip(RoundedCornerShape(13.dp))
+                                            .background(Brush.linearGradient(listOf(Color(0xFF18405B), Color(0xFF302043), Color(0xFF111827))))
+                                            .clickable { selectTitle(title) },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(title.name, color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(12.dp))
+                                    }
+                                }
+                                Text(title.name, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.fillMaxWidth().clickable { selectTitle(title) }.padding(top = 9.dp))
+                                Text(listOfNotNull(if (title.type == "series") "Series" else "Movie", title.releaseInfo).joinToString(" · "), color = Color(0xFFB9C2D0), fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp, bottom = 3.dp))
+                            }
                         }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(title.name, color = Color.White, fontWeight = FontWeight.SemiBold)
-                            Text(listOfNotNull(if (title.type == "series") "Series" else "Movie", title.releaseInfo).joinToString(" · "), color = Color(0xFFB9C2D0), fontSize = 12.sp)
-                        }
-                        Text("›", color = Color(0xFF13CFF0), fontSize = 24.sp)
                     }
+                    if (rowTitles.size == 1) Spacer(modifier = Modifier.weight(1f))
                 }
             }
         } else {
@@ -500,7 +524,23 @@ fun StremioCatalogScreen(initialCatalogId: String? = null, onBack: () -> Unit, o
                 sources = emptyList()
                 error = ""
             }) { Text("‹ Browse", color = Color(0xFF13CFF0)) }
-            Text(selectedTitle?.name.orEmpty(), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            selectedTitle?.let { title ->
+                Card(shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = Color(0xFF121827)), modifier = Modifier.fillMaxWidth()) {
+                    Box(modifier = Modifier.fillMaxWidth().height(330.dp)) {
+                        if (!title.poster.isNullOrBlank()) {
+                            AsyncImage(model = title.poster, contentDescription = title.name + " poster", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        } else {
+                            Box(modifier = Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF18405B), Color(0xFF302043), Color(0xFF111827)))))
+                        }
+                        Box(modifier = Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x99070A12), Color(0xF5070A12)))))
+                        Column(modifier = Modifier.align(Alignment.BottomStart).padding(18.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Text(if (title.type == "series") "SERIES" else "MOVIE", color = Color(0xFF13CFF0), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text(title.name, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+                            title.releaseInfo?.let { Text(it, color = Color(0xFFD6DCE7), fontSize = 13.sp) }
+                        }
+                    }
+                }
+            }
             if (selectedTitle?.type == "series") {
                 Text("EPISODES", color = Color(0xFF13CFF0), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 if (loadingEpisodes) CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
