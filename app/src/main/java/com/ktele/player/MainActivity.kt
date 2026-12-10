@@ -3389,6 +3389,21 @@ private fun isSuspiciousAdLandingUrl(rawUrl: String): Boolean {
     return gambling && promotion
 }
 
+private val BLOCKED_ADULT_HOST_MARKERS = listOf(
+    "pornhub.com", "xvideos.com", "xnxx.com", "xhamster.com", "redtube.com",
+    "youporn.com", "spankbang.com", "brazzers.com", "onlyfans.com", "chaturbate.com",
+    "stripchat.com", "livejasmin.com", "xtube.com", "tube8.com", "beeg.com"
+)
+
+private fun isExplicitAdultDestination(rawUrl: String): Boolean {
+    val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return false
+    val host = uri.host?.lowercase() ?: return false
+    if (BLOCKED_ADULT_HOST_MARKERS.any { host == it || host.endsWith(".$it") }) return true
+    val path = uri.path.orEmpty().lowercase()
+    return listOf("/adult", "/porn", "/xxx", "/erotic", "/nude", "/explicit")
+        .any { path.contains(it) }
+}
+
 private fun isCrossSiteMainFrameNavigation(currentUrl: String, targetUrl: String): Boolean {
     val currentHost = runCatching { Uri.parse(currentUrl).host?.lowercase() }.getOrNull() ?: return false
     val targetHost = runCatching { Uri.parse(targetUrl).host?.lowercase() }.getOrNull() ?: return false
@@ -9198,6 +9213,13 @@ class MainActivity : ComponentActivity() {
 
                             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                                 runOnUiThread { toolbar.visibility = android.view.View.VISIBLE; view.setPadding(0, toolbarTotalHeight, 0, 0) }
+                                if (isExplicitAdultDestination(url)) {
+                                    view.stopLoading()
+                                    view.onPause()
+                                    Toast.makeText(view.context, "Blocked an adult-content destination for child safety.", Toast.LENGTH_LONG).show()
+                                    if (view.canGoBack()) view.goBack() else view.loadUrl("about:blank")
+                                    return
+                                }
                                 currentPageUrl = url
                                 pageLoading = true
                                 if (isTamilMvPage(url)) mediaOnlySiteKind = "tamil"
@@ -9245,7 +9267,7 @@ class MainActivity : ComponentActivity() {
                                 if (request.isForMainFrame && request.hasGesture() && !request.isRedirect) {
                                     mediaOnlySiteRequestMode.set(true)
                                 }
-                                if (isBlockedAdRequest(url) || isSuspiciousAdLandingUrl(url)) return true
+                                if (isBlockedAdRequest(url) || isSuspiciousAdLandingUrl(url) || isExplicitAdultDestination(url)) return true
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
                                     request.isForMainFrame && !request.hasGesture() && !request.isRedirect &&
                                     isCrossSiteMainFrameNavigation(currentPageUrl, url)
@@ -9266,7 +9288,7 @@ class MainActivity : ComponentActivity() {
                                 view: WebView,
                                 url: String
                             ): Boolean {
-                                if (isBlockedAdRequest(url) || isSuspiciousAdLandingUrl(url)) return true
+                                if (isBlockedAdRequest(url) || isSuspiciousAdLandingUrl(url) || isExplicitAdultDestination(url)) return true
                                 if (radioOnlyMode && !isAllowedMalayalamRadioUrl(url)) return true
                                 if (normalizeTorrentSource(url) != null) {
                                     playTorrentSource(url)
@@ -9285,7 +9307,7 @@ class MainActivity : ComponentActivity() {
                                 val url = request.url.toString()
                                 if (!isAutoEmbedUrl(currentPageUrl) &&
                                     !isAutoEmbedUrl(url) &&
-                                    (isBlockedAdRequest(url) || isSuspiciousAdLandingUrl(url))) {
+                                    ((request.isForMainFrame && isExplicitAdultDestination(url)) || isBlockedAdRequest(url) || isSuspiciousAdLandingUrl(url))) {
                                     return WebResourceResponse(
                                         "text/plain",
                                         "UTF-8",
@@ -9326,6 +9348,40 @@ class MainActivity : ComponentActivity() {
                             ) {
                                 urlText = url
                                 pageLoading = false
+                                var adultDestinationBlocked = false
+                                fun checkAdultContentDestination(remainingChecks: Int) {
+                                    view.evaluateJavascript("""
+                                        (function() {
+                                            var text = ((document.body && document.body.innerText) || "").toLowerCase();
+                                            var warning = /adult[- ]only|for adults? only|adult content|18[ ]*[+]|18 years|sexually explicit|pornographic/.test(text);
+                                            var confirmation = /are you sure|want to continue|verify age|confirm.*(?:adult|18)|(?:adult|18).*confirm/.test(text);
+                                            var labels = Array.from(document.querySelectorAll('button,[role="button"],input[type="button"],input[type="submit"],a')).map(function(node) {
+                                                return String(node.innerText || node.value || node.textContent || "").trim().toLowerCase();
+                                            });
+                                            var yes = labels.some(function(label) { return /^(yes|continue|enter|i am 18|i'm 18|proceed|agree|confirm)$/.test(label); });
+                                            var no = labels.some(function(label) { return /^(no|cancel|leave|go back|exit|not now)$/.test(label); });
+                                            var blocked = warning && confirmation && yes && no;
+                                            if (blocked) {
+                                                document.querySelectorAll('video,audio').forEach(function(media) { try { media.pause(); } catch (e) {} });
+                                                document.documentElement.innerHTML = '<head><title>Blocked</title><meta name="viewport" content="width=device-width, initial-scale=1"><style>html,body{margin:0;min-height:100%;background:#080b10;color:#fff;font:16px sans-serif}body{display:grid;place-items:center;text-align:center;padding:28px;box-sizing:border-box}main{max-width:420px}h1{font-size:22px;color:#22d3ee}p{line-height:1.6;color:#cbd5e1}</style></head><body><main><h1>Destination blocked</h1><p>This adult-only page was blocked to keep browsing safer for children.</p></main></body>';
+                                            }
+                                            return blocked;
+                                        })();
+                                    """.trimIndent()) { result ->
+                                        if (result == "true" && !adultDestinationBlocked) {
+                                            adultDestinationBlocked = true
+                                            view.post {
+                                                view.stopLoading()
+                                                view.onPause()
+                                                Toast.makeText(view.context, "Blocked an adult-only page for child safety.", Toast.LENGTH_LONG).show()
+                                                if (view.canGoBack()) view.goBack() else view.loadUrl("about:blank")
+                                            }
+                                        } else if (!adultDestinationBlocked && remainingChecks > 0) {
+                                            view.postDelayed({ checkAdultContentDestination(remainingChecks - 1) }, 500L)
+                                        }
+                                    }
+                                }
+                                checkAdultContentDestination(6)
                                 var verificationBlockStarted = false
                                 fun checkVerificationDestination(remainingChecks: Int) {
                                     view.evaluateJavascript("""
