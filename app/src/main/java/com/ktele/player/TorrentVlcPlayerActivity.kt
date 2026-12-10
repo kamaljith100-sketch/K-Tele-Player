@@ -48,7 +48,7 @@ class TorrentVlcPlayerActivity : Activity() {
     private var videoLayout: VLCVideoLayout? = null
     private var selectedSubtitleTrack = -1
     private var selectedSubtitleName: String? = null
-    private var fillScreen = true
+    private var fillScreen = false
     private var subtitleColorName = "White"
     private val subtitleColorValues = linkedMapOf(
         "White" to "16777215",
@@ -87,9 +87,6 @@ class TorrentVlcPlayerActivity : Activity() {
             )
     }
 
-    private fun networkCachingMs(url: String): Int =
-        if (TorrentVlcSession.torrent != null && url.startsWith("http://127.0.0.1:", true)) 2000 else 5000
-
     private fun makeMedia(vlc: LibVLC, url: String): Media =
         Media(vlc, Uri.parse(url)).apply {
             addOption(":freetype-color=${subtitleColorValues[subtitleColorName] ?: "16777215"}")
@@ -99,7 +96,7 @@ class TorrentVlcPlayerActivity : Activity() {
             val userAgent = TorrentVlcSession.directUserAgent
             if (referer.isNotBlank()) addOption(":http-referrer=${referer}")
             if (userAgent.isNotBlank()) addOption(":http-user-agent=${userAgent}")
-            if (url.startsWith("http://", true) || url.startsWith("https://", true)) addOption(":network-caching=${networkCachingMs(url)}")
+            if (url.startsWith("http://", true) || url.startsWith("https://", true)) addOption(":network-caching=5000")
         }
 
     private fun applyVideoAspect(mp: MediaPlayer) {
@@ -129,7 +126,7 @@ class TorrentVlcPlayerActivity : Activity() {
         runCatching { libVlc?.release() }
 
         val vlc = LibVLC(this, arrayListOf(
-            "--network-caching=${networkCachingMs(url)}",
+            "--network-caching=5000",
             "--file-caching=2000",
             "--avcodec-hw=any",
             "--freetype-color=${subtitleColorValues[subtitleColorName] ?: "16777215"}",
@@ -239,7 +236,7 @@ class TorrentVlcPlayerActivity : Activity() {
         val bTracks = pill("Tracks")
         val bSubs = pill("Subtitles")
         val bColor = pill("Color")
-        val bFit = pill(if (fillScreen) "Aspect: Fill" else "Aspect: Fit")
+        val bFit = pill("Aspect: Fit")
         val bLock = pill("Lock")
         val unlock = pill("🔒 Locked · Tap to unlock").apply { visibility = View.GONE }
         val gestureHint = TextView(this).apply {
@@ -512,13 +509,6 @@ class TorrentVlcPlayerActivity : Activity() {
         }
     }
 
-    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
-        super.onConfigurationChanged(newConfig)
-        videoLayout?.post {
-            player?.let { currentPlayer -> runCatching { applyVideoAspect(currentPlayer) } }
-        }
-    }
-
     override fun onDestroy() {
         ui.removeCallbacksAndMessages(null)
         player?.let { mp ->
@@ -631,8 +621,6 @@ private class TorrentVlcStreamServer(
             return response
         }
         end = end.coerceAtMost(contentSize - 1L)
-        // Prioritize seek targets before the local HTTP response begins reading.
-        runCatching { torrent.setInterestedBytes(start) }
         val length = end - start + 1L
         val responseStatus = if (rangeHeader.isNullOrBlank()) Response.Status.OK else Response.Status.PARTIAL_CONTENT
         val response = newFixedLengthResponse(
@@ -723,7 +711,7 @@ private class TorrentPieceInputStream(
         var waitedMs = 0L
         while (!torrent.hasBytes(pieceOffset)) {
             val now = android.os.SystemClock.elapsedRealtime()
-            if (pieceOffset != lastPriorityPiece || now - lastPriorityUpdateMs >= 250L) {
+            if (pieceOffset != lastPriorityPiece || now - lastPriorityUpdateMs >= 1_000L) {
                 torrent.setInterestedBytes(position)
                 lastPriorityPiece = pieceOffset
                 lastPriorityUpdateMs = now
