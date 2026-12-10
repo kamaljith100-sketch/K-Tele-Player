@@ -77,6 +77,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Slider
@@ -4223,6 +4224,15 @@ class MainActivity : ComponentActivity() {
     private var starmaxBotVideos by mutableStateOf(listOf<VideoItem>())
     private var starmaxBotBusy by mutableStateOf(false)
     private var starmaxBotError by mutableStateOf("")
+    private var magicMoviesBotSearchOpen by mutableStateOf(false)
+    private var magicMoviesBotChatId by mutableStateOf<Long?>(null)
+    private var magicMoviesBotTitle by mutableStateOf("Magic Movies Bot")
+    private var magicMoviesBotStarted by mutableStateOf(false)
+    private var magicMoviesBotSearchQuery by mutableStateOf("")
+    private var magicMoviesBotMessages by mutableStateOf(listOf<String>())
+    private var magicMoviesBotVideos by mutableStateOf(listOf<VideoItem>())
+    private var magicMoviesBotBusy by mutableStateOf(false)
+    private var magicMoviesBotError by mutableStateOf("")
     private var iptvPlaylistUrl by mutableStateOf(DEFAULT_IPTV_PLAYLIST_URL)
     private var iptvChannels by mutableStateOf<List<IptvChannel>>(emptyList())
     private var iptvLoading by mutableStateOf(false)
@@ -4539,8 +4549,79 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun forwardStarmaxVideoToSavedMessages(video: VideoItem) {
-        val sourceChatId = starmaxBotChatId
+    private fun openMagicMoviesBotSearch() {
+        if (stage != "ready") {
+            openMediaDestination("telegram")
+            return
+        }
+        magicMoviesBotSearchOpen = true
+        magicMoviesBotError = ""
+        resolveMagicMoviesBot()
+    }
+
+    private fun resolveMagicMoviesBot(onReady: ((Long) -> Unit)? = null) {
+        val existing = magicMoviesBotChatId
+        if (existing != null) {
+            onReady?.invoke(existing)
+            return
+        }
+        val activeClient = client
+        if (activeClient == null) {
+            magicMoviesBotError = "Telegram is not ready. Please sign in first."
+            return
+        }
+        magicMoviesBotBusy = true
+        magicMoviesBotError = ""
+        activeClient.send(TdApi.SearchPublicChat("MagicMovies1Bot"), Client.ResultHandler { result ->
+            runOnUiThread {
+                magicMoviesBotBusy = false
+                if (result is TdApi.Chat) {
+                    magicMoviesBotChatId = result.id
+                    magicMoviesBotTitle = result.title.ifBlank { "Magic Movies Bot" }
+                    magicMoviesBotError = ""
+                    onReady?.invoke(result.id)
+                } else if (result is TdApi.Error) {
+                    magicMoviesBotError = "Could not find @MagicMovies1Bot: " + result.message
+                } else {
+                    magicMoviesBotError = "Could not open @MagicMovies1Bot. Try again."
+                }
+            }
+        })
+    }
+
+    private fun sendMagicMoviesBotMessage(text: String) {
+        val value = text.trim()
+        if (value.isEmpty()) return
+        resolveMagicMoviesBot { chatId ->
+            val content = TdApi.InputMessageText()
+            content.text = TdApi.FormattedText(value, emptyArray<TdApi.TextEntity>())
+            val request = TdApi.SendMessage()
+            request.chatId = chatId
+            request.inputMessageContent = content
+            magicMoviesBotBusy = true
+            magicMoviesBotError = ""
+            magicMoviesBotMessages = (magicMoviesBotMessages + "You: " + value).takeLast(40)
+            client?.send(request, Client.ResultHandler { result ->
+                runOnUiThread {
+                    if (result is TdApi.Error) {
+                        magicMoviesBotBusy = false
+                        magicMoviesBotError = result.message.ifBlank { "Could not send the search to the bot." }
+                    } else if (value == "/start" && result is TdApi.Message) {
+                        magicMoviesBotStarted = true
+                        magicMoviesBotBusy = false
+                        magicMoviesBotError = ""
+                    }
+                }
+            }) ?: runOnUiThread {
+                magicMoviesBotBusy = false
+                magicMoviesBotError = "Telegram is not ready. Sign in again and retry."
+            }
+            if (value != "/start") {
+                android.os.Handler(mainLooper).postDelayed({ magicMoviesBotBusy = false }, 20_000L)
+            }
+        }
+    }
+    private fun forwardBotVideoToSavedMessages(sourceChatId: Long?, video: VideoItem) {
         val selfId = myUserId
         val activeClient = client
         if (sourceChatId == null || selfId == null || activeClient == null) {
@@ -4613,7 +4694,7 @@ class MainActivity : ComponentActivity() {
         } else if (obj is TdApi.UpdateNewMessage) {
             val incoming = obj.message
             val sender = incoming.senderId
-            if (incoming.chatId == starmaxBotChatId && sender is TdApi.MessageSenderUser && sender.userId != myUserId) {
+            if (sender is TdApi.MessageSenderUser && sender.userId != myUserId) {
                 val replyText = when (val content = incoming.content) {
                     is TdApi.MessageText -> content.text.text
                     is TdApi.MessageVideo -> content.caption.text.ifBlank { content.video.fileName.orEmpty() }
@@ -4621,16 +4702,22 @@ class MainActivity : ComponentActivity() {
                     else -> ""
                 }
                 val video = toItem(incoming)
-                runOnUiThread {
-                    if (replyText.isNotBlank()) starmaxBotMessages = (starmaxBotMessages + "Bot: " + replyText).takeLast(40)
-                    if (video != null) starmaxBotVideos = (starmaxBotVideos + video).distinctBy { it.messageId }.takeLast(30)
-                    starmaxBotBusy = false
+                if (incoming.chatId == starmaxBotChatId) {
+                    runOnUiThread {
+                        if (replyText.isNotBlank()) starmaxBotMessages = (starmaxBotMessages + "Bot: " + replyText).takeLast(40)
+                        if (video != null) starmaxBotVideos = (starmaxBotVideos + video).distinctBy { it.messageId }.takeLast(30)
+                        starmaxBotBusy = false
+                    }
+                } else if (incoming.chatId == magicMoviesBotChatId) {
+                    runOnUiThread {
+                        if (replyText.isNotBlank()) magicMoviesBotMessages = (magicMoviesBotMessages + "Bot: " + replyText).takeLast(40)
+                        if (video != null) magicMoviesBotVideos = (magicMoviesBotVideos + video).distinctBy { it.messageId }.takeLast(30)
+                        magicMoviesBotBusy = false
+                    }
                 }
             }
         }
     }
-
-
     private fun onAuthState(
         state: TdApi.AuthorizationState
     ) {
@@ -5190,6 +5277,7 @@ class MainActivity : ComponentActivity() {
             }
             malayalamRadioOpen -> MalayalamRadioScreen()
             telegramBotSearchOpen -> StarmaxBotSearchScreen()
+            magicMoviesBotSearchOpen -> MagicMoviesBotSearchScreen()
             telegramLoginOpen -> TelegramLoginScreen()
             browserOpen -> {
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -8301,7 +8389,7 @@ class MainActivity : ComponentActivity() {
                             Text(video.info, style = MaterialTheme.typography.bodySmall, color = Color(0xFFB9C2D0))
                         }
                         Spacer(modifier = Modifier.height(6.dp))
-                        OutlinedButton(onClick = { forwardStarmaxVideoToSavedMessages(video) }, modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = { forwardBotVideoToSavedMessages(starmaxBotChatId, video) }, modifier = Modifier.fillMaxWidth()) {
                             Text("Forward to Saved Messages")
                         }
                     }
@@ -8310,6 +8398,58 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @Composable
+    private fun MagicMoviesBotSearchScreen() {
+        val ui = rememberUiMetrics()
+        BackHandler { magicMoviesBotSearchOpen = false }
+        Column(modifier = Modifier.fillMaxSize().padding(ui.screenPadding)) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { magicMoviesBotSearchOpen = false }) { Text("Back") }
+                Text(magicMoviesBotTitle, style = MaterialTheme.typography.titleLarge)
+            }
+            Text("Search Telegram videos with @MagicMovies1Bot", color = Color(0xFFB9C2D0))
+            Spacer(modifier = Modifier.height(12.dp))
+            if (!magicMoviesBotStarted) {
+                Text("Start the bot once before searching. This sends /start to @MagicMovies1Bot.", color = Color(0xFFB9C2D0))
+                Spacer(modifier = Modifier.height(8.dp))
+                Button(onClick = { sendMagicMoviesBotMessage("/start") }, enabled = magicMoviesBotChatId != null && !magicMoviesBotBusy) {
+                    Text(if (magicMoviesBotBusy) "Connecting..." else "Start MagicMovies Bot")
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedTextField(value = magicMoviesBotSearchQuery, onValueChange = { magicMoviesBotSearchQuery = it }, label = { Text("Movie title") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            Spacer(modifier = Modifier.height(8.dp))
+            Button(onClick = {
+                val query = magicMoviesBotSearchQuery.trim()
+                if (query.isNotEmpty()) {
+                    magicMoviesBotMessages = emptyList()
+                    magicMoviesBotVideos = emptyList()
+                    magicMoviesBotSearchQuery = ""
+                    sendMagicMoviesBotMessage(query)
+                }
+            }, enabled = magicMoviesBotStarted && !magicMoviesBotBusy && magicMoviesBotSearchQuery.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+                Text(if (magicMoviesBotBusy) "Searching..." else "Search")
+            }
+            if (magicMoviesBotError.isNotBlank()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(magicMoviesBotError, color = Color(0xFFFF9BA9))
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            LazyColumn(modifier = Modifier.weight(1f)) {
+                items(magicMoviesBotMessages) { result -> Text(result, modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp)) }
+                items(magicMoviesBotVideos) { video ->
+                    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+                        Column(modifier = Modifier.fillMaxWidth().clickable { playing = video }.focusable()) {
+                            Text(video.title)
+                            Text(video.info, style = MaterialTheme.typography.bodySmall, color = Color(0xFFB9C2D0))
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        OutlinedButton(onClick = { forwardBotVideoToSavedMessages(magicMoviesBotChatId, video) }, modifier = Modifier.fillMaxWidth()) { Text("Forward to Saved Messages") }
+                    }
+                }
+            }
+        }
+    }
     @Composable
     private fun TelegramLoginScreen() {
         val ui = rememberUiMetrics()
@@ -8545,6 +8685,10 @@ class MainActivity : ComponentActivity() {
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedButton(onClick = { openStarmaxBotSearch() }, modifier = Modifier.fillMaxWidth()) {
                         Text("StarMax Bot Search")
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    OutlinedButton(onClick = { openMagicMoviesBotSearch() }, modifier = Modifier.fillMaxWidth()) {
+                        Text("MagicMovies Bot Search")
                     }
                 }
             }
@@ -9732,6 +9876,10 @@ class MainActivity : ComponentActivity() {
                             Spacer(modifier = Modifier.height(10.dp))
                             Button(onClick = { openStarmaxBotSearch() }, modifier = Modifier.fillMaxWidth()) {
                                 Text("Search StarMax Bot")
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Button(onClick = { openMagicMoviesBotSearch() }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Search MagicMovies Bot")
                             }
 
                             Spacer(modifier = Modifier.height(12.dp))
