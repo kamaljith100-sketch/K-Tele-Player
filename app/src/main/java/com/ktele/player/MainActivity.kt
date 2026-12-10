@@ -2761,6 +2761,8 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
         var isWebHdCategory = /web[\s./-]*hd/i.test(categoryPageText) && /itunes[\s./-]*hd/i.test(categoryPageText) && /blu[\s./-]*ray|bluray/i.test(categoryPageText);
         var languagePageText = (window.location.href + " " + (document.title || "") + " " + ((document.querySelector(".ipsBreadcrumb,[aria-label*=breadcrumb],.breadcrumb") || {}).innerText || "")).replace(/[-_]/g, " ");
         var isLanguageLandingPage = !isTamilMvForumsHome && !isQualityContent && /\b(?:telugu|tamil|malayalam|hindi|kannada|english|bengali|punjabi|marathi|gujarati|bhojpuri|urdu|odia|assamese|korean|japanese|chinese)\s+language\b/i.test(languagePageText);
+        var movieLanguageContext = languagePageText + " " + ((document.querySelector("h1") || {}).innerText || "");
+        var isSupportedMovieLanguageCategory = /\b(?:malayalam|tamil|hindi|english)\b/i.test(movieLanguageContext) && !isHomePage && (isMovieRulzListingPage || isWebHdCategory || isMovieCollectionListingPage);
         var languages = [];
         if (isMovieRulzPage) {
             var seenLanguageLabels = Object.create(null);
@@ -3050,24 +3052,7 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
                 }
                 var sourceLabel = String(item.label || "").trim();
                 if (/FSLv2\s*Server/i.test(sourceLabel)) {
-                    var fslHref = String(item.href || "");
-                    var playButton = document.createElement("button");
-                    playButton.type = "button";
-                    playButton.setAttribute("aria-label", "Play FSLv2 Server with K Universe");
-                    playButton.style.cssText = "display:flex;align-items:center;justify-content:center;gap:12px;width:100%;min-height:56px;padding:12px 18px;border:1px solid rgba(81,220,255,.55);border-radius:16px;background:linear-gradient(100deg,#08b9dc,#1678db 60%,#7d43d8);box-shadow:0 10px 28px rgba(0,173,226,.24);color:#fff;font-weight:800;font-size:16px;cursor:pointer";
-                    var kMark = document.createElement("span");
-                    kMark.textContent = "K";
-                    kMark.style.cssText = "display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:50%;background:#fff;color:#147dbb;font-weight:900;font-size:19px";
-                    var playLabel = document.createElement("span");
-                    playLabel.textContent = "K-UNIVERSE  ·  PLAY NOW";
-                    playButton.appendChild(kMark); playButton.appendChild(playLabel);
-                    playButton.addEventListener("click", function(event) {
-                        event.preventDefault(); event.stopPropagation();
-                        var bridge = window.KTeleTorrent;
-                        if (bridge && typeof bridge.playDirectMedia === "function") bridge.playDirectMedia(fslHref);
-                        else window.location.assign(fslHref);
-                    });
-                    container.appendChild(playButton);
+                    container.appendChild(makeLink({href:String(item.href || ""),label:"↗ OPEN FSLv2 SERVER",source:item},"display:block;max-width:100%;box-sizing:border-box;padding:11px;border-radius:8px;background:#202630;color:#23d5f3!important;overflow-wrap:anywhere;text-decoration:underline!important;font-weight:700;cursor:pointer;pointer-events:auto"));
                     return;
                 }
                 var href = String(item.href || "");
@@ -3170,26 +3155,25 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
                         var href = typeof link === "string" ? link : String(link.href || "");
                         return /FSLv2\s*Server/i.test(label) || /FSLv2\s*Server/i.test(href);
                     });
-                    if (fslOption) {
-                        var fslHref = typeof fslOption === "string" ? fslOption : String(fslOption.href || "");
-                        if (fslHref) {
-                            var fslButton = document.createElement("button");
-                            fslButton.type = "button";
-                            fslButton.setAttribute("aria-label", "Play this movie with K Universe");
-                            fslButton.style.cssText = "display:flex;align-items:center;justify-content:center;gap:10px;width:100%;min-height:54px;padding:10px 14px;border:1px solid rgba(81,220,255,.55);border-radius:15px;background:linear-gradient(100deg,#08b9dc,#1678db 60%,#7d43d8);box-shadow:0 8px 22px rgba(0,173,226,.22);color:#fff;font-weight:800;font-size:15px;cursor:pointer";
-                            var fslMark = document.createElement("span");
-                            fslMark.textContent = "K";
-                            fslMark.style.cssText = "display:inline-flex;align-items:center;justify-content:center;width:29px;height:29px;border-radius:50%;background:#fff;color:#147dbb;font-weight:900;font-size:18px";
-                            var fslText = document.createElement("span");
-                            fslText.textContent = "K-UNIVERSE  ·  PLAY NOW";
-                            fslButton.appendChild(fslMark); fslButton.appendChild(fslText);
-                            fslButton.addEventListener("click", function(event) {
-                                event.preventDefault(); event.stopPropagation();
-                                var bridge = window.KTeleTorrent;
-                                if (bridge && typeof bridge.playDirectMedia === "function") bridge.playDirectMedia(fslHref);
-                            });
-                            card.appendChild(fslButton);
-                        }
+                    if (isSupportedMovieLanguageCategory) {
+                        var fslHref = fslOption ? (typeof fslOption === "string" ? fslOption : String(fslOption.href || "")) : "";
+                        var fslButton = document.createElement("button");
+                        fslButton.type = "button";
+                        fslButton.setAttribute("aria-label", "K-UNIVERSE Play Now - " + cardTitle);
+                        fslButton.style.cssText = "display:flex;align-items:center;justify-content:center;gap:10px;width:100%;min-height:54px;padding:10px 14px;border:1px solid rgba(81,220,255,.55);border-radius:15px;background:linear-gradient(100deg,#08b9dc,#1678db 60%,#7d43d8);box-shadow:0 8px 22px rgba(0,173,226,.22);color:#fff;font-weight:800;font-size:15px;cursor:pointer";
+                        var fslMark = document.createElement("span");
+                        fslMark.textContent = "K";
+                        fslMark.style.cssText = "display:inline-flex;align-items:center;justify-content:center;width:29px;height:29px;border-radius:50%;background:#fff;color:#147dbb;font-weight:900;font-size:18px";
+                        var fslText = document.createElement("span");
+                        fslText.textContent = "K-UNIVERSE  ·  PLAY NOW";
+                        fslButton.appendChild(fslMark); fslButton.appendChild(fslText);
+                        fslButton.addEventListener("click", function(event) {
+                            event.preventDefault(); event.stopPropagation();
+                            var bridge = window.KTeleTorrent;
+                            if (fslHref && bridge && typeof bridge.playDirectMedia === "function") bridge.playDirectMedia(fslHref);
+                            else window.location.assign(item.href);
+                        });
+                        card.appendChild(fslButton);
                     }
                     if (!isMovieRulzListingPage) {
                     (detail.magnets || []).forEach(function(link) {
@@ -3562,7 +3546,9 @@ private const val MOVIE_COLLECTION_POSTER_HOOK = """
     }
     function buildTiles() {
         var bodyText = ((document.body && document.body.innerText) || "").slice(0, 7000).toLowerCase();
-        if (bodyText.indexOf("movie collection") < 0) return;
+        var categoryContext = (window.location.href + " " + (document.title || "") + " " + ((document.querySelector(".ipsBreadcrumb,[aria-label*=breadcrumb],.breadcrumb,h1") || {}).innerText || "")).replace(/[-_]/g, " ").toLowerCase();
+        var supportedLanguage = /\b(?:malayalam|tamil|hindi|english)\b/i.test(categoryContext);
+        if (!supportedLanguage || bodyText.indexOf("movie collection") < 0) return;
         Array.from(document.querySelectorAll("a[href]")).forEach(function(anchor) {
             if (anchor.getAttribute("data-k-universe-poster") === "1" || !isReleaseLink(anchor)) return;
             var href = anchor.href;
