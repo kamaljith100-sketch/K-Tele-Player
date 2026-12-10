@@ -3496,7 +3496,7 @@ private const val POPUP_BLOCKER_HOOK = """
 })();
 """
 
-[HOOK]private const val MOVIE_COLLECTION_POSTER_HOOK = """
+private const val MOVIE_COLLECTION_POSTER_HOOK = """
 (function() {
     if (window.__kteleMovieCollectionPosterHook) return;
     window.__kteleMovieCollectionPosterHook = true;
