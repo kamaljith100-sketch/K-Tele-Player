@@ -2876,7 +2876,8 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
             var label = (node.innerText || node.textContent || node.getAttribute("aria-label") || node.title || "").replace(/\s+/g, " ").trim();
             if (torrent && !seen[torrent]) {
                 seen[torrent] = true;
-                torrentLinks.push({href:torrent,label:label || (/^magnet:/i.test(torrent) ? "Magnet link" : ".torrent file"),source:node});
+                var cleanTorrentLabel = label.replace(/(?:▶\s*)?PLAY\s+MAGNET\s*[·>]*\s*/gi, "").replace(/^\s*GET\s+/i, "").replace(/[\s·>]+/g, " ").trim();
+                torrentLinks.push({href:torrent,label:cleanTorrentLabel || (/^magnet:/i.test(torrent) ? "Magnet link" : ".torrent file"),source:node});
             } else if (!torrent && target && /\b(?:magnet|torrent)\b|\.torrent/i.test(label) && !seen[target]) {
                 seen[target] = true;
                 torrentLinks.push({href:target,label:label || "Torrent file",source:node});
@@ -3096,7 +3097,7 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
                 container.appendChild(actions);
             }
 
-            var onlyVideoLinks = (torrentLinks.length + videoLinks.length) > 0;
+            var onlyVideoLinks = (torrentLinks.length + videoLinks.length) > 0 && !isCategoryPage && !isHomePage && !isLanguageLandingPage;
             if (onlyVideoLinks) {
                 var hero = document.createElement("header");
                 hero.style.cssText = "display:flex;flex-direction:column;gap:8px;padding:22px 18px;border-radius:18px;background:linear-gradient(120deg,rgba(20,39,67,.96),rgba(45,22,72,.9)),linear-gradient(135deg,#16243c,#201535);border:1px solid rgba(112,190,255,.3);box-shadow:0 18px 42px rgba(0,0,0,.38);animation:kteleCinematicIn .5s ease both";
