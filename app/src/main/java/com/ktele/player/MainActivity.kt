@@ -2750,6 +2750,12 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
         var isMovieRulzPage = /movierulz/i.test(window.location.hostname || "");
         var isMovieRulzHome = isMovieRulzPage && (pagePath === "/" || (/\/index\.(?:php|html?)$/i.test(pagePath) && !window.location.search));
         var isMovieRulzListingPage = isMovieRulzPage && !/\.html?$/i.test(pagePath);
+        var movieCollectionText = (document.title + " " + ((document.body && document.body.innerText) || "").slice(0, 5000)).toLowerCase();
+        var movieCollectionAnchorCount = anchors.filter(function(anchor) {
+            var label = (anchor.innerText || anchor.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
+            return /\[(?:hdrip|web[- ]?dl|bluray|4k|2160p|1080p|720p)\]/i.test(label) && !!navigableFromNode(anchor);
+        }).length;
+        var isMovieCollectionListingPage = movieCollectionText.indexOf("movie collection") >= 0 && movieCollectionAnchorCount >= 2;
         var isHomePage = isTamilMvForumsHome || pagePath === "/" || (/\/index\.(?:php|html?)$/i.test(pagePath) && !window.location.search);
         var isQualityContent = /web[\s./-]*hd|itunes[\s./-]*hd|blu[\s./-]*ray|bluray/i.test(categoryPageText);
         var isWebHdCategory = /web[\s./-]*hd/i.test(categoryPageText) && /itunes[\s./-]*hd/i.test(categoryPageText) && /blu[\s./-]*ray|bluray/i.test(categoryPageText);
@@ -2848,13 +2854,16 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
         var topicCache = window.__kteleTopicLinksCache || (window.__kteleTopicLinksCache = Object.create(null));
         var topicPending = window.__kteleTopicLinksPending || (window.__kteleTopicLinksPending = Object.create(null));
         var topicItems = [];
-        if (isWebHdCategory) {
+        if (isWebHdCategory || isMovieCollectionListingPage) {
             var seenTopics = Object.create(null);
             anchors.forEach(function(anchor) {
                 var label = (anchor.innerText || anchor.textContent || "").replace(/\s+/g, " ").trim();
                 var target = navigableFromNode(anchor);
                 if (!target || label.length < 12 || /sort by|next page|previous page|web-hd|itunes-hd|blu.?ray|language|magnet|watch online|share/i.test(label)) return;
-                if (!/\b(?:19|20)\d{2}\b/.test(label) && !/\/topic\//i.test(target)) return;
+                if (isMovieCollectionListingPage) {
+                    var lowerLabel = label.toLowerCase();
+                    if (!["[hdrip]", "[web-dl]", "[webdl]", "[bluray]", "[4k]", "[1080p]", "[720p]"].some(function(tag) { return lowerLabel.indexOf(tag) >= 0; })) return;
+                } else if (!/\b(?:19|20)\d{2}\b/.test(label) && !/\/topic\//i.test(target)) return;
                 try { if (new URL(target).origin !== window.location.origin) return; } catch (error) { return; }
                 if (seenTopics[target]) return;
                 seenTopics[target] = true;
@@ -2886,8 +2895,8 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
                 videoLinks.push({href:target,label:label || "Open video link",source:node});
             }
         });
-        var cachedDetailItems = isWebHdCategory ? topicItems : moviePosterItems;
-        if (isWebHdCategory || isMovieRulzHome) {
+        var cachedDetailItems = (isWebHdCategory || isMovieCollectionListingPage) ? topicItems : moviePosterItems;
+        if (isWebHdCategory || isMovieCollectionListingPage || isMovieRulzHome) {
             cachedDetailItems.forEach(function(item) {
                 var cached = topicCache[item.href];
                 if (!cached) return;
@@ -2905,7 +2914,7 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
         videoLinks = videoLinks.slice(0, 60);
 
         var paginationLinks = { previous: null, next: null, pages: [], current: 1 };
-        var isCategoryPage = isWebHdCategory || isMovieRulzListingPage;
+        var isCategoryPage = isWebHdCategory || isMovieRulzListingPage || isMovieCollectionListingPage;
         function getPageNumber(url) {
             var raw = String(url || "");
             var match = raw.match(/[?&](?:page|p)=(\d+)/i) || raw.match(/\/page\/(\d+)(?:\/|$)/i);
@@ -2949,7 +2958,7 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
             try { return new URL(value, base).href; } catch (error) { return ""; }
         }
         function loadTopicDetails(items) {
-            if ((!isWebHdCategory && !isMovieRulzHome) || !items.length || !window.fetch) return;
+            if ((!isWebHdCategory && !isMovieRulzHome && !isMovieCollectionListingPage) || !items.length || !window.fetch) return;
             var missing = items.filter(function(item) { return !topicCache[item.href] && !topicPending[item.href]; });
             if (!missing.length) return;
             var cursor = 0;
@@ -3022,7 +3031,7 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
         var cinemaStyle = document.getElementById("ktele-cinematic-effects");
         if (!cinemaStyle) { cinemaStyle = document.createElement("style"); cinemaStyle.id = "ktele-cinematic-effects"; (document.head || document.documentElement).appendChild(cinemaStyle); }
         cinemaStyle.textContent = "@keyframes kteleCinematicIn{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:translateY(0)}}#ktele-language-category-menu article{border:1px solid rgba(117,189,255,.16)!important;box-shadow:0 12px 32px rgba(0,0,0,.34),inset 0 1px rgba(255,255,255,.035);animation:kteleCinematicIn .45s ease both;transition:transform .2s ease,box-shadow .2s ease,border-color .2s ease}#ktele-language-category-menu article:active{transform:scale(.985);box-shadow:0 5px 16px rgba(24,190,236,.22)}#ktele-language-category-menu a{transition:filter .18s ease,transform .18s ease}#ktele-language-category-menu a:active{filter:brightness(1.2);transform:scale(.985)}@media(prefers-reduced-motion:reduce){#ktele-language-category-menu *,#ktele-language-category-menu *:before,#ktele-language-category-menu *:after{animation-duration:.01ms!important;transition-duration:.01ms!important}}";
-        var signatureItems = isWebHdCategory ? topicItems : moviePosterItems;
+        var signatureItems = (isWebHdCategory || isMovieCollectionListingPage) ? topicItems : moviePosterItems;
         var topicSignature = signatureItems.map(function(item) {
             var detail = topicCache[item.href];
             return item.href + ":" + (detail ? "loaded:" + (detail.poster || "") + ":" + (detail.title || "") + ":" + JSON.stringify(detail.magnets || []) + ":" + JSON.stringify(detail.videos || []) : "pending");
@@ -3231,7 +3240,7 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
                 if (movieExtraLinks) panel.appendChild(movieExtraLinks);
                 }
             } else {
-                if (isWebHdCategory && topicItems.length) {
+                if ((isWebHdCategory || isMovieCollectionListingPage) && topicItems.length) {
                     var releaseGrid = document.createElement("div");
                     releaseGrid.style.cssText = "display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;width:100%";
                     var cardLinkSet = Object.create(null);
@@ -3326,7 +3335,7 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
         style.textContent = "body.ktele-focus-view{margin:0!important;background:#101319!important;pointer-events:auto!important}body.ktele-focus-view>:not(#ktele-language-category-menu){display:none!important;pointer-events:none!important}#ktele-language-category-menu{display:flex!important;pointer-events:auto!important}#ktele-language-category-menu a,#ktele-language-category-menu button{pointer-events:auto!important;position:relative;z-index:2147483647}";
         if (panel.parentElement !== document.body) document.body.insertBefore(panel, document.body.firstChild);
         document.body.classList.add("ktele-focus-view");
-        loadTopicDetails(isWebHdCategory ? topicItems : moviePosterItems);
+        loadTopicDetails((isWebHdCategory || isMovieCollectionListingPage) ? topicItems : moviePosterItems);
     }
     renderFocusedMedia();
     setTimeout(renderFocusedMedia, 700);
