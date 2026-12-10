@@ -3592,17 +3592,20 @@ private const val MOVIE_COLLECTION_POSTER_HOOK = """
             }
             var playButton = document.createElement("button");
             playButton.type = "button";
-            playButton.style.cssText = "display:none;align-items:center;justify-content:center;gap:9px;width:100%;min-height:50px;margin:0 0 10px;padding:10px 14px;border:1px solid rgba(81,220,255,.55);border-radius:15px;background:linear-gradient(100deg,#08b9dc,#1678db 60%,#7d43d8);color:#fff;font-weight:800;font-size:14px;cursor:pointer";
+            playButton.style.cssText = "display:flex;align-items:center;justify-content:center;gap:9px;width:100%;min-height:50px;margin:0 0 10px;padding:10px 14px;border:1px solid rgba(81,220,255,.55);border-radius:15px;background:linear-gradient(100deg,#08b9dc,#1678db 60%,#7d43d8);color:#fff;font-weight:800;font-size:14px;cursor:pointer";
             var k = document.createElement("span");
             k.textContent = "K";
             k.style.cssText = "display:inline-flex;align-items:center;justify-content:center;width:27px;height:27px;border-radius:50%;background:#fff;color:#147dbb;font-size:17px;font-weight:900";
             var playText = document.createElement("span");
             playText.textContent = "K-UNIVERSE  ·  PLAY NOW";
             playButton.appendChild(k); playButton.appendChild(playText);
+            playButton.setAttribute("aria-label", "K-UNIVERSE Play Now - " + fallbackTitle);
             playButton.addEventListener("click", function(event) {
                 event.preventDefault(); event.stopPropagation();
                 var bridge = window.KTeleTorrent;
-                if (bridge && typeof bridge.playDirectMedia === "function") bridge.playDirectMedia(playButton.getAttribute("data-fsl-url") || "");
+                var fslUrl = playButton.getAttribute("data-fsl-url") || "";
+                if (fslUrl && bridge && typeof bridge.playDirectMedia === "function") bridge.playDirectMedia(fslUrl);
+                else window.location.href = href;
             });
             anchor.insertAdjacentElement("afterend", playButton);
             fetchDetails(href).then(function(detail) {
