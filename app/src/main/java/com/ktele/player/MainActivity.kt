@@ -4214,6 +4214,15 @@ class MainActivity : ComponentActivity() {
     private var stremioReturnToBrowserHome by mutableStateOf(false)
     private var torrentHubOpen by mutableStateOf(false)
     private var telegramLoginOpen by mutableStateOf(false)
+    private var telegramBotSearchOpen by mutableStateOf(false)
+    private var starmaxBotChatId by mutableStateOf<Long?>(null)
+    private var starmaxBotTitle by mutableStateOf("StarMax Bot")
+    private var starmaxBotStarted by mutableStateOf(false)
+    private var starmaxBotSearchQuery by mutableStateOf("")
+    private var starmaxBotMessages by mutableStateOf(listOf<String>())
+    private var starmaxBotVideos by mutableStateOf(listOf<VideoItem>())
+    private var starmaxBotBusy by mutableStateOf(false)
+    private var starmaxBotError by mutableStateOf("")
     private var iptvPlaylistUrl by mutableStateOf(DEFAULT_IPTV_PLAYLIST_URL)
     private var iptvChannels by mutableStateOf<List<IptvChannel>>(emptyList())
     private var iptvLoading by mutableStateOf(false)
@@ -4457,6 +4466,121 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun openStarmaxBotSearch() {
+        if (stage != "ready") {
+            openMediaDestination("telegram")
+            return
+        }
+        telegramBotSearchOpen = true
+        starmaxBotError = ""
+        resolveStarmaxBot()
+    }
+
+    private fun resolveStarmaxBot(onReady: ((Long) -> Unit)? = null) {
+        val existing = starmaxBotChatId
+        if (existing != null) {
+            onReady?.invoke(existing)
+            return
+        }
+        val activeClient = client
+        if (activeClient == null) {
+            starmaxBotError = "Telegram is not ready. Please sign in first."
+            return
+        }
+        starmaxBotBusy = true
+        starmaxBotError = ""
+        activeClient.send(TdApi.SearchPublicChat("starmax2bot"), Client.ResultHandler { result ->
+            runOnUiThread {
+                starmaxBotBusy = false
+                if (result is TdApi.Chat) {
+                    starmaxBotChatId = result.id
+                    starmaxBotTitle = result.title.ifBlank { "StarMax Bot" }
+                    starmaxBotError = ""
+                    onReady?.invoke(result.id)
+                } else if (result is TdApi.Error) {
+                    starmaxBotError = "Could not find @starmax2bot: " + result.message
+                } else {
+                    starmaxBotError = "Could not open @starmax2bot. Try again."
+                }
+            }
+        })
+    }
+
+    private fun sendStarmaxBotMessage(text: String) {
+        val value = text.trim()
+        if (value.isEmpty()) return
+        resolveStarmaxBot { chatId ->
+            val content = TdApi.InputMessageText()
+            content.text = TdApi.FormattedText(value, emptyArray<TdApi.TextEntity>())
+            val request = TdApi.SendMessage()
+            request.chatId = chatId
+            request.inputMessageContent = content
+            starmaxBotBusy = true
+            starmaxBotError = ""
+            starmaxBotMessages = (starmaxBotMessages + "You: " + value).takeLast(40)
+            client?.send(request, Client.ResultHandler { result ->
+                runOnUiThread {
+                    if (result is TdApi.Error) {
+                        starmaxBotBusy = false
+                        starmaxBotError = result.message.ifBlank { "Could not send the search to the bot." }
+                    } else if (value == "/start" && result is TdApi.Message) {
+                        starmaxBotStarted = true
+                        starmaxBotBusy = false
+                        starmaxBotError = ""
+                    }
+                }
+            }) ?: runOnUiThread {
+                starmaxBotBusy = false
+                starmaxBotError = "Telegram is not ready. Sign in again and retry."
+            }
+            if (value != "/start") {
+                android.os.Handler(mainLooper).postDelayed({ starmaxBotBusy = false }, 20_000L)
+            }
+        }
+    }
+
+    private fun forwardStarmaxVideoToSavedMessages(video: VideoItem) {
+        val sourceChatId = starmaxBotChatId
+        val selfId = myUserId
+        val activeClient = client
+        if (sourceChatId == null || selfId == null || activeClient == null) {
+            Toast.makeText(this, "Sign in to Telegram before forwarding.", Toast.LENGTH_LONG).show()
+            return
+        }
+        fun forwardTo(targetChatId: Long) {
+            val request = TdApi.ForwardMessages()
+            request.chatId = targetChatId
+            request.fromChatId = sourceChatId
+            request.messageIds = longArrayOf(video.messageId)
+            request.sendCopy = false
+            request.removeCaption = false
+            activeClient.send(request, Client.ResultHandler { result ->
+                runOnUiThread {
+                    if (result is TdApi.Error) {
+                        Toast.makeText(this, "Could not forward: " + result.message, Toast.LENGTH_LONG).show()
+                    } else {
+                        Toast.makeText(this, "Forwarded to Saved Messages", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            })
+        }
+        val savedId = savedMessagesChatId
+        if (savedId != null) {
+            forwardTo(savedId)
+        } else {
+            activeClient.send(TdApi.CreatePrivateChat(selfId, true), Client.ResultHandler { result ->
+                runOnUiThread {
+                    if (result is TdApi.Chat) {
+                        savedMessagesChatId = result.id
+                        forwardTo(result.id)
+                    } else if (result is TdApi.Error) {
+                        Toast.makeText(this, "Could not open Saved Messages: " + result.message, Toast.LENGTH_LONG).show()
+                    }
+                }
+            })
+        }
+    }
+
     private fun startTelegram() {
         if (BuildConfig.TG_API_ID <= 0 || BuildConfig.TG_API_HASH.isBlank()) {
             stage = "error"
@@ -4486,6 +4610,23 @@ class MainActivity : ComponentActivity() {
     ) {
         if (obj is TdApi.UpdateAuthorizationState) {
             onAuthState(obj.authorizationState)
+        } else if (obj is TdApi.UpdateNewMessage) {
+            val incoming = obj.message
+            val sender = incoming.senderId
+            if (incoming.chatId == starmaxBotChatId && sender is TdApi.MessageSenderUser && sender.userId != myUserId) {
+                val replyText = when (val content = incoming.content) {
+                    is TdApi.MessageText -> content.text.text
+                    is TdApi.MessageVideo -> content.caption.text.ifBlank { content.video.fileName.orEmpty() }
+                    is TdApi.MessageDocument -> content.caption.text.ifBlank { content.document.fileName.orEmpty() }
+                    else -> ""
+                }
+                val video = toItem(incoming)
+                runOnUiThread {
+                    if (replyText.isNotBlank()) starmaxBotMessages = (starmaxBotMessages + "Bot: " + replyText).takeLast(40)
+                    if (video != null) starmaxBotVideos = (starmaxBotVideos + video).distinctBy { it.messageId }.takeLast(30)
+                    starmaxBotBusy = false
+                }
+            }
         }
     }
 
@@ -5048,6 +5189,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             malayalamRadioOpen -> MalayalamRadioScreen()
+            telegramBotSearchOpen -> StarmaxBotSearchScreen()
             telegramLoginOpen -> TelegramLoginScreen()
             browserOpen -> {
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -8102,6 +8244,73 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
+    private fun StarmaxBotSearchScreen() {
+        val ui = rememberUiMetrics()
+        BackHandler {
+            telegramBotSearchOpen = false
+        }
+        Column(modifier = Modifier.fillMaxSize().padding(ui.screenPadding)) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { telegramBotSearchOpen = false }) { Text("Back") }
+                Text(starmaxBotTitle, style = MaterialTheme.typography.titleLarge)
+            }
+            Text("Search Telegram videos with @starmax2bot", color = Color(0xFFB9C2D0))
+            Spacer(modifier = Modifier.height(12.dp))
+            if (!starmaxBotStarted) {
+                Text("Start the bot once before searching. This sends /start to @starmax2bot.", color = Color(0xFFB9C2D0))
+                Spacer(modifier = Modifier.height(8.dp))
+                Button(onClick = { sendStarmaxBotMessage("/start") }, enabled = starmaxBotChatId != null && !starmaxBotBusy) {
+                    Text(if (starmaxBotBusy) "Connecting..." else "Start StarMax Bot")
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedTextField(
+                value = starmaxBotSearchQuery,
+                onValueChange = { starmaxBotSearchQuery = it },
+                label = { Text("Movie title") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Button(
+                onClick = {
+                    val query = starmaxBotSearchQuery.trim()
+                    if (query.isNotEmpty()) {
+                        starmaxBotMessages = emptyList()
+                        starmaxBotVideos = emptyList()
+                        starmaxBotSearchQuery = ""
+                        sendStarmaxBotMessage(query)
+                    }
+                },
+                enabled = starmaxBotStarted && !starmaxBotBusy && starmaxBotSearchQuery.isNotBlank(),
+                modifier = Modifier.fillMaxWidth()
+            ) { Text(if (starmaxBotBusy) "Searching..." else "Search") }
+            if (starmaxBotError.isNotBlank()) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(starmaxBotError, color = Color(0xFFFF9BA9))
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            LazyColumn(modifier = Modifier.weight(1f)) {
+                items(starmaxBotMessages) { result ->
+                    Text(result, modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp))
+                }
+                items(starmaxBotVideos) { video ->
+                    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+                        Column(modifier = Modifier.fillMaxWidth().clickable { playing = video }.focusable()) {
+                            Text(video.title)
+                            Text(video.info, style = MaterialTheme.typography.bodySmall, color = Color(0xFFB9C2D0))
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        OutlinedButton(onClick = { forwardStarmaxVideoToSavedMessages(video) }, modifier = Modifier.fillMaxWidth()) {
+                            Text("Forward to Saved Messages")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
     private fun TelegramLoginScreen() {
         val ui = rememberUiMetrics()
         var input by remember(stage) { mutableStateOf("") }
@@ -8329,9 +8538,13 @@ class MainActivity : ComponentActivity() {
                     Button(
                         onClick = {
                             openMediaDestination("telegram")
-                        }
+                        }, modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("Telegram Login")
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(onClick = { openStarmaxBotSearch() }, modifier = Modifier.fillMaxWidth()) {
+                        Text("StarMax Bot Search")
                     }
                 }
             }
@@ -9515,6 +9728,11 @@ class MainActivity : ComponentActivity() {
                             MediaPlayButton(
                                 onClick = { openMediaHub() }
                             )
+
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Button(onClick = { openStarmaxBotSearch() }, modifier = Modifier.fillMaxWidth()) {
+                                Text("Search StarMax Bot")
+                            }
 
                             Spacer(modifier = Modifier.height(12.dp))
 
