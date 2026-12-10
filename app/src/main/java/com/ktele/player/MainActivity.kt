@@ -2718,6 +2718,8 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
 
     function renderFocusedMedia() {
         if (!document.body) return;
+        var humanCheck = document.querySelector('iframe[src*="captcha" i],iframe[src*="challenge" i],.cf-turnstile,[data-sitekey],[id*="captcha" i],[class*="captcha" i]') || /verify you are human|captcha to access the site/i.test((document.body.innerText || "").slice(0, 5000));
+        if (humanCheck) return;
         var groups = [
             { label: "Telugu", aliases: ["telugu", "latest telugu movies"] },
             { label: "Tamil", aliases: ["tamil", "latest tamil movies"] },
@@ -3039,9 +3041,9 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
                 var extension = path.substring(path.lastIndexOf(".") + 1);
                 var fileExtensions = ["mp4", "m4v", "mkv", "webm", "mov", "avi", "3gp", "mp3", "m4a", "aac", "wav", "flac", "ogg", "opus"];
                 var canDownload = fileExtensions.indexOf(extension) >= 0;
-                var canStream = true;
+                var canStream = fileExtensions.indexOf(extension) >= 0 || extension === "m3u8" || extension === "mpd";
                 if (!canStream) {
-                    var fallbackLabel = item.label || "DIRECT VIDEO";
+                    var fallbackLabel = "↗ OPEN " + (item.label || "VIDEO SERVER");
                     container.appendChild(makeLink({href:href,label:fallbackLabel,source:item.source},"display:block;max-width:100%;box-sizing:border-box;padding:11px;border-radius:8px;background:#202630;color:#f3c765!important;overflow-wrap:anywhere;text-decoration:underline!important;font-weight:700;cursor:pointer;pointer-events:auto"));
                     return;
                 }
@@ -3069,7 +3071,15 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
                 container.appendChild(actions);
             }
 
-            if (isTamilMvForumsHome) {
+            var onlyVideoLinks = (torrentLinks.length + videoLinks.length) > 0;
+            if (onlyVideoLinks) {
+                var mediaHeading = document.createElement("div");
+                mediaHeading.textContent = pageTitle || "Available video links";
+                mediaHeading.style.cssText = "color:#f3f6fc;font-size:18px;font-weight:700;padding:8px 2px";
+                panel.appendChild(mediaHeading);
+                torrentLinks.forEach(function(item) { addMediaLink(panel,item,"magnet"); });
+                videoLinks.forEach(function(item) { addMediaLink(panel,item,"video"); });
+            } else if (isTamilMvForumsHome) {
                 languages.forEach(function(item) {
                     panel.appendChild(makeLink(item,"display:flex;align-items:center;min-height:52px;padding:0 16px;border-radius:10px;background:#282d37;color:#f3f6fc!important;text-decoration:none!important;font-weight:700;cursor:pointer;pointer-events:auto"));
                 });
@@ -9038,7 +9048,7 @@ class MainActivity : ComponentActivity() {
                                 if (request.isForMainFrame && request.hasGesture() && !request.isRedirect) {
                                     mediaOnlySiteRequestMode.set(true)
                                 }
-                                if (!mediaOnlySiteRequestMode.get() && (isBlockedAdRequest(url) || isSuspiciousAdLandingUrl(url))) return true
+                                if (isBlockedAdRequest(url) || isSuspiciousAdLandingUrl(url)) return true
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
                                     request.isForMainFrame && !request.hasGesture() && !request.isRedirect &&
                                     isCrossSiteMainFrameNavigation(currentPageUrl, url)
@@ -9059,7 +9069,7 @@ class MainActivity : ComponentActivity() {
                                 view: WebView,
                                 url: String
                             ): Boolean {
-                                if (!mediaOnlySiteRequestMode.get() && (isBlockedAdRequest(url) || isSuspiciousAdLandingUrl(url))) return true
+                                if (isBlockedAdRequest(url) || isSuspiciousAdLandingUrl(url)) return true
                                 if (radioOnlyMode && !isAllowedMalayalamRadioUrl(url)) return true
                                 if (normalizeTorrentSource(url) != null) {
                                     playTorrentSource(url)
@@ -9076,7 +9086,7 @@ class MainActivity : ComponentActivity() {
                                 request: WebResourceRequest
                             ): WebResourceResponse? {
                                 val url = request.url.toString()
-                                if (!mediaOnlySiteRequestMode.get() && !isAutoEmbedUrl(currentPageUrl) &&
+                                if (!isAutoEmbedUrl(currentPageUrl) &&
                                     !isAutoEmbedUrl(url) &&
                                     (isBlockedAdRequest(url) || isSuspiciousAdLandingUrl(url))) {
                                     return WebResourceResponse(
@@ -9101,7 +9111,7 @@ class MainActivity : ComponentActivity() {
                                 view: WebView,
                                 url: String
                             ): WebResourceResponse? {
-                                if (!mediaOnlySiteRequestMode.get() && !isAutoEmbedUrl(currentPageUrl) &&
+                                if (!isAutoEmbedUrl(currentPageUrl) &&
                                     !isAutoEmbedUrl(url) &&
                                     isBlockedAdRequest(url)) {
                                     return WebResourceResponse(
@@ -9136,8 +9146,8 @@ class MainActivity : ComponentActivity() {
                                     })();
                                 """.trimIndent(), null)
                                 if (mediaOnlySiteSession) view.evaluateJavascript(LANGUAGE_CATEGORY_MENU_HOOK, null)
+                                view.evaluateJavascript(POPUP_BLOCKER_HOOK, null)
                                 if (!mediaOnlySiteRequestMode.get()) {
-                                    view.evaluateJavascript(POPUP_BLOCKER_HOOK, null)
                                     view.evaluateJavascript(PROMOTIONAL_LANDING_BLOCK_HOOK, null)
 
                                     if (linksPhotosOnly && mediaOnlySiteSession) applyLinksPhotosOnly(view)
@@ -9156,10 +9166,7 @@ class MainActivity : ComponentActivity() {
                                             var form = event.target;
                                             if (form && form.target && form.target.toLowerCase() !== '_self') form.target = '_self';
                                         }, true);
-                                        window.open = function(url) {
-                                            if (url) window.location.href = url;
-                                            return window;
-                                        };
+                                        window.open = function() { return null; };
                                     })();
                                 """.trimIndent(), null)
                                 if (isAutoEmbedUrl(url)) {
