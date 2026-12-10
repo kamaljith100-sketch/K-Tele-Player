@@ -3147,6 +3147,33 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
                     card.appendChild(posterLink);
                     var caption = makeLink({href:item.href,label:cardTitle,source:item.source},"display:block;padding:2px;color:#f3f6fc!important;font-size:16px;font-weight:700;line-height:1.4;overflow-wrap:anywhere;text-decoration:none!important;cursor:pointer");
                     card.appendChild(caption);
+                    var fslOptions = (detail.videos || []).concat(videoLinks.filter(function(link) { return link.source === item.source; }));
+                    var fslOption = fslOptions.find(function(link) {
+                        var label = typeof link === "string" ? "" : String(link.label || "");
+                        var href = typeof link === "string" ? link : String(link.href || "");
+                        return /FSLv2\s*Server/i.test(label) || /FSLv2\s*Server/i.test(href);
+                    });
+                    if (fslOption) {
+                        var fslHref = typeof fslOption === "string" ? fslOption : String(fslOption.href || "");
+                        if (fslHref) {
+                            var fslButton = document.createElement("button");
+                            fslButton.type = "button";
+                            fslButton.setAttribute("aria-label", "Play this movie with K Universe");
+                            fslButton.style.cssText = "display:flex;align-items:center;justify-content:center;gap:10px;width:100%;min-height:54px;padding:10px 14px;border:1px solid rgba(81,220,255,.55);border-radius:15px;background:linear-gradient(100deg,#08b9dc,#1678db 60%,#7d43d8);box-shadow:0 8px 22px rgba(0,173,226,.22);color:#fff;font-weight:800;font-size:15px;cursor:pointer";
+                            var fslMark = document.createElement("span");
+                            fslMark.textContent = "K";
+                            fslMark.style.cssText = "display:inline-flex;align-items:center;justify-content:center;width:29px;height:29px;border-radius:50%;background:#fff;color:#147dbb;font-weight:900;font-size:18px";
+                            var fslText = document.createElement("span");
+                            fslText.textContent = "K-UNIVERSE  ·  PLAY NOW";
+                            fslButton.appendChild(fslMark); fslButton.appendChild(fslText);
+                            fslButton.addEventListener("click", function(event) {
+                                event.preventDefault(); event.stopPropagation();
+                                var bridge = window.KTeleTorrent;
+                                if (bridge && typeof bridge.playDirectMedia === "function") bridge.playDirectMedia(fslHref);
+                            });
+                            card.appendChild(fslButton);
+                        }
+                    }
                     if (!isMovieRulzListingPage) {
                     (detail.magnets || []).forEach(function(link) {
                         var href = typeof link === "string" ? link : link.href;
