@@ -3496,6 +3496,118 @@ private const val POPUP_BLOCKER_HOOK = """
 })();
 """
 
+[HOOK]private const val MOVIE_COLLECTION_POSTER_HOOK = """
+(function() {
+    if (window.__kteleMovieCollectionPosterHook) return;
+    window.__kteleMovieCollectionPosterHook = true;
+    var cache = Object.create(null);
+    var pending = Object.create(null);
+    var seen = Object.create(null);
+    function cleanLabel(value) {
+        return String(value || "").replace(/\s+/g, " ").replace(/\s*\[(?:HDRip|WEB[- ]?DL|BluRay|4K|2160p|1080p|720p)\]\s*$/i, "").trim();
+    }
+    function isReleaseLink(anchor) {
+        var label = (anchor.innerText || anchor.textContent || "").replace(/\s+/g, " ").trim();
+        return /\[(?:HDRip|WEB[- ]?DL|BluRay|4K|2160p|1080p|720p)\]/i.test(label);
+    }
+    function fetchDetails(href) {
+        if (cache[href]) return Promise.resolve(cache[href]);
+        if (pending[href]) return pending[href];
+        pending[href] = fetch(href, {credentials:"include"}).then(function(response) {
+            if (!response.ok) throw new Error("detail unavailable");
+            return response.text();
+        }).then(function(html) {
+            var doc = new DOMParser().parseFromString(html, "text/html");
+            var titleNode = doc.querySelector('meta[property="og:title"]') || doc.querySelector("h1,h2");
+            var title = titleNode ? (titleNode.content || titleNode.innerText || titleNode.textContent || "") : "";
+            title = String(title).replace(/\s+/g, " ").trim();
+            var og = doc.querySelector('meta[property="og:image"]');
+            var poster = og && og.content ? og.content : "";
+            if (!poster) {
+                var images = Array.from(doc.querySelectorAll("img"));
+                var selected = images.find(function(image) {
+                    var src = image.getAttribute("src") || image.getAttribute("data-src") || image.getAttribute("data-original") || image.getAttribute("data-lazy-src") || "";
+                    var info = (src + " " + (image.alt || "") + " " + (image.title || "") + " " + String(image.className || "")).toLowerCase();
+                    var width = parseInt(image.getAttribute("width") || "0", 10);
+                    var height = parseInt(image.getAttribute("height") || "0", 10);
+                    return src && !/logo|avatar|icon|banner|sprite|profile/.test(info) && (/poster|cover|movie|film/.test(info) || (height > width && height > 120));
+                });
+                if (selected) poster = selected.getAttribute("src") || selected.getAttribute("data-src") || selected.getAttribute("data-original") || selected.getAttribute("data-lazy-src") || "";
+            }
+            var fsl = Array.from(doc.querySelectorAll("a[href],[data-href],[data-url],[data-link]")).find(function(node) {
+                var label = (node.innerText || node.textContent || node.getAttribute("aria-label") || "").toLowerCase();
+                return label.indexOf("fslv2") >= 0 && label.indexOf("server") >= 0;
+            });
+            var fslHref = fsl ? (fsl.href || fsl.getAttribute("data-href") || fsl.getAttribute("data-url") || fsl.getAttribute("data-link") || "") : "";
+            var result = {title:title,poster:poster,fsl:fslHref};
+            cache[href] = result;
+            return result;
+        }).catch(function() { var empty = {title:"",poster:"",fsl:""}; cache[href] = empty; return empty; });
+        return pending[href];
+    }
+    function buildTiles() {
+        var bodyText = ((document.body && document.body.innerText) || "").slice(0, 7000).toLowerCase();
+        if (bodyText.indexOf("movie collection") < 0) return;
+        Array.from(document.querySelectorAll("a[href]")).forEach(function(anchor) {
+            if (anchor.getAttribute("data-k-universe-poster") === "1" || !isReleaseLink(anchor)) return;
+            var href = anchor.href;
+            try { if (new URL(href).origin !== window.location.origin) return; } catch (error) { return; }
+            if (seen[href]) { anchor.style.display = "none"; return; }
+            seen[href] = true;
+            var rawLabel = (anchor.innerText || anchor.textContent || "").replace(/\s+/g, " ").trim();
+            var qualityMatch = rawLabel.match(/\[(?:HDRip|WEB[- ]?DL|BluRay|4K|2160p|1080p|720p)\]/i);
+            var fallbackTitle = cleanLabel(rawLabel) || "Movie";
+            anchor.setAttribute("data-k-universe-poster", "1");
+            anchor.style.cssText = "display:flex!important;flex-direction:column!important;gap:8px!important;width:100%!important;box-sizing:border-box!important;padding:9px!important;margin:8px 0!important;border:1px solid rgba(118,190,255,.25)!important;border-radius:16px!important;background:linear-gradient(155deg,#172338,#101725 75%)!important;color:#fff!important;text-decoration:none!important;box-shadow:0 12px 26px rgba(0,0,0,.36)!important";
+            anchor.textContent = "";
+            var poster = document.createElement("img");
+            poster.alt = fallbackTitle + " poster";
+            poster.loading = "lazy";
+            poster.style.cssText = "display:block;width:100%;height:240px;object-fit:cover;border-radius:12px;background:radial-gradient(ellipse at 20% 10%,rgba(35,137,190,.6),transparent 40%),linear-gradient(145deg,#182947,#281736,#0d1422)";
+            anchor.appendChild(poster);
+            var title = document.createElement("div");
+            title.style.cssText = "padding:2px 3px;color:#fff;font-size:16px;font-weight:800;line-height:1.35";
+            title.textContent = fallbackTitle;
+            anchor.appendChild(title);
+            if (qualityMatch) {
+                var badge = document.createElement("span");
+                badge.textContent = qualityMatch[0].replace(/[\[\]]/g, "").toUpperCase();
+                badge.style.cssText = "align-self:flex-start;margin:0 2px 2px;padding:4px 9px;border:1px solid rgba(90,206,255,.38);border-radius:999px;background:rgba(31,117,158,.22);color:#85dcff;font-size:10px;font-weight:800;letter-spacing:1px";
+                anchor.appendChild(badge);
+            }
+            var playButton = document.createElement("button");
+            playButton.type = "button";
+            playButton.style.cssText = "display:none;align-items:center;justify-content:center;gap:9px;width:100%;min-height:50px;margin:0 0 10px;padding:10px 14px;border:1px solid rgba(81,220,255,.55);border-radius:15px;background:linear-gradient(100deg,#08b9dc,#1678db 60%,#7d43d8);color:#fff;font-weight:800;font-size:14px;cursor:pointer";
+            var k = document.createElement("span");
+            k.textContent = "K";
+            k.style.cssText = "display:inline-flex;align-items:center;justify-content:center;width:27px;height:27px;border-radius:50%;background:#fff;color:#147dbb;font-size:17px;font-weight:900";
+            var playText = document.createElement("span");
+            playText.textContent = "K-UNIVERSE  ·  PLAY NOW";
+            playButton.appendChild(k); playButton.appendChild(playText);
+            playButton.addEventListener("click", function(event) {
+                event.preventDefault(); event.stopPropagation();
+                var bridge = window.KTeleTorrent;
+                if (bridge && typeof bridge.playDirectMedia === "function") bridge.playDirectMedia(playButton.getAttribute("data-fsl-url") || "");
+            });
+            anchor.insertAdjacentElement("afterend", playButton);
+            fetchDetails(href).then(function(detail) {
+                if (detail.poster) {
+                    try { poster.src = new URL(detail.poster, href).href; } catch (error) { poster.src = detail.poster; }
+                }
+                if (detail.title) title.textContent = cleanLabel(detail.title) || fallbackTitle;
+                if (detail.fsl) {
+                    playButton.setAttribute("data-fsl-url", new URL(detail.fsl, href).href);
+                    playButton.style.display = "flex";
+                }
+            });
+        });
+    }
+    buildTiles();
+    if (document.body && window.MutationObserver) new MutationObserver(buildTiles).observe(document.body, {childList:true,subtree:true});
+    [500, 1400, 3000, 5500].forEach(function(delay) { setTimeout(buildTiles, delay); });
+})();
+"""
+
 private const val PROMOTIONAL_LANDING_BLOCK_HOOK = """
 (function() {
     if (window.__ktelePromoLandingInstalled) return;
@@ -9254,6 +9366,7 @@ class MainActivity : ComponentActivity() {
                                     })();
                                 """.trimIndent(), null)
                                 if (mediaOnlySiteSession) view.evaluateJavascript(LANGUAGE_CATEGORY_MENU_HOOK, null)
+                                view.evaluateJavascript(MOVIE_COLLECTION_POSTER_HOOK, null)
                                 view.evaluateJavascript(POPUP_BLOCKER_HOOK, null)
                                 if (!mediaOnlySiteRequestMode.get()) {
                                     view.evaluateJavascript(PROMOTIONAL_LANDING_BLOCK_HOOK, null)
