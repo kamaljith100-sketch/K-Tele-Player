@@ -723,7 +723,7 @@ private class TorrentPieceInputStream(
         var waitedMs = 0L
         while (!torrent.hasBytes(pieceOffset)) {
             val now = android.os.SystemClock.elapsedRealtime()
-            if (pieceOffset != lastPriorityPiece || now - lastPriorityUpdateMs >= 1_000L) {
+            if (pieceOffset != lastPriorityPiece || now - lastPriorityUpdateMs >= 250L) {
                 torrent.setInterestedBytes(position)
                 lastPriorityPiece = pieceOffset
                 lastPriorityUpdateMs = now
