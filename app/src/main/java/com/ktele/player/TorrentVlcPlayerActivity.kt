@@ -191,7 +191,7 @@ class TorrentVlcPlayerActivity : Activity() {
 
     private fun pick(title: String, tracks: Array<MediaPlayer.TrackDescription>?, set: (Int) -> Unit) {
         if (tracks == null || tracks.isEmpty()) {
-            Toast.makeText(this, "Tracks Ã Â´ÂÃ Â´Â²Ã ÂµÂÃ Â´Â²", Toast.LENGTH_SHORT).show(); return
+            Toast.makeText(this, "Tracks ഇല്ല", Toast.LENGTH_SHORT).show(); return
         }
         AlertDialog.Builder(this@TorrentVlcPlayerActivity).setTitle(title)
             .setItems(tracks.map { it.name ?: "Track ${it.id}" }.toTypedArray()) { _, i -> set(tracks[i].id) }
@@ -224,7 +224,7 @@ class TorrentVlcPlayerActivity : Activity() {
             textSize = 12f
             gravity = Gravity.CENTER_VERTICAL
         }
-        val bBack = pill("Ã¢ÂÂ¹")
+        val bBack = pill("‹")
         val title = TextView(this).apply {
             text = TorrentVlcSession.title.ifBlank { "Now Playing" }
             setTextColor(Color.WHITE)
@@ -232,16 +232,16 @@ class TorrentVlcPlayerActivity : Activity() {
             maxLines = 1
             setPadding(dp(14), 0, dp(8), 0)
         }
-        val bPlay = pill("Ã¢ÂÂ¡", 22f)
-        val bBack10 = pill("Ã¢ÂÂ¶ 10")
-        val bForward10 = pill("10 Ã¢ÂÂ·")
+        val bPlay = pill("Ⅱ", 22f)
+        val bBack10 = pill("↶ 10")
+        val bForward10 = pill("10 ↷")
         val bAudio = pill("Audio")
         val bTracks = pill("Tracks")
         val bSubs = pill("Subtitles")
         val bColor = pill("Color")
         val bFit = pill(if (fillScreen) "Aspect: Fill" else "Aspect: Fit")
         val bLock = pill("Lock")
-        val unlock = pill("Ã°ÂÂÂ Locked ÃÂ· Tap to unlock").apply { visibility = View.GONE }
+        val unlock = pill("🔒 Locked · Tap to unlock").apply { visibility = View.GONE }
         val gestureHint = TextView(this).apply {
             setTextColor(Color.WHITE)
             textSize = 15f
@@ -423,7 +423,7 @@ class TorrentVlcPlayerActivity : Activity() {
                     if (player?.isPlaying == true) ui.postDelayed(hideControls, 4_000)
                 }
                 fun updatePlayButton() {
-                    bPlay.text = if (player?.isPlaying == true) "Ã¢ÂÂ¡" else "Ã¢ÂÂ¶"
+                    bPlay.text = if (player?.isPlaying == true) "Ⅱ" else "▶"
                 }
                 bBack.setOnClickListener { finish() }
                 bFit.setOnClickListener {
@@ -446,14 +446,14 @@ class TorrentVlcPlayerActivity : Activity() {
                     val mp = player ?: return
                     val length = mp.length
                     if (length <= 0L) return
-                    time.text = "SeekingÃ¢ÂÂ¦"
+                    time.text = "Seeking…"
                     mp.time = (mp.time + deltaMs).coerceIn(0L, length)
                     controls.visibility = View.VISIBLE
                     scheduleControlsHide()
                 }
                 bBack10.setOnClickListener { seekBy(-10_000L) }
                 bForward10.setOnClickListener { seekBy(10_000L) }
-                // Stereo: VLC Ã Â´Â¶Ã Â´Â¬Ã ÂµÂÃ Â´Â¦Ã Â´Â Ã Â´Â¡Ã ÂµÂÃ Â´ÂÃ ÂµÂÃ Â´Â¡Ã ÂµÂ Ã Â´ÂÃ ÂµÂÃ Â´Â¯Ã ÂµÂÃ Â´Â¤Ã ÂµÂ Ã Â´Â«Ã ÂµÂÃ ÂµÂº/Ã Â´Â¹Ã ÂµÂÃ Â´Â¡Ã ÂµÂÃ¢ÂÂÃ Â´Â«Ã ÂµÂÃ Â´Â£Ã Â´Â¿Ã ÂµÂ½. Dolby: HDMI/receiver-Ã Â´Â²Ã ÂµÂÃ Â´ÂÃ ÂµÂÃ Â´ÂÃ ÂµÂ E-AC-3 passthrough
+                // Stereo: VLC ശബ്ദം ഡീകോഡ് ചെയ്ത് ഫോൺ/ഹെഡ്‌ഫോണിൽ. Dolby: HDMI/receiver-ലേക്ക് E-AC-3 passthrough
                 bAudio.setOnClickListener {
                     passthrough = !passthrough
                     player?.setAudioDigitalOutputEnabled(passthrough)
@@ -488,7 +488,7 @@ class TorrentVlcPlayerActivity : Activity() {
                     override fun onStartTrackingTouch(s: SeekBar?) { dragging = true }
                     override fun onStopTrackingTouch(s: SeekBar?) {
                         dragging = false
-                        time.text = "SeekingÃ¢ÂÂ¦"
+                        time.text = "Seeking…"
                         player?.position = (s?.progress ?: 0) / 1000f
                         scheduleControlsHide()
                     }
@@ -631,7 +631,7 @@ private class TorrentVlcStreamServer(
             return response
         }
         end = end.coerceAtMost(contentSize - 1L)
-        // Request the seek target before the HTTP response begins reading.
+        // Prioritize seek targets before the local HTTP response begins reading.
         runCatching { torrent.setInterestedBytes(start) }
         val length = end - start + 1L
         val responseStatus = if (rangeHeader.isNullOrBlank()) Response.Status.OK else Response.Status.PARTIAL_CONTENT
