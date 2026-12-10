@@ -3548,7 +3548,8 @@ private const val MOVIE_COLLECTION_POSTER_HOOK = """
         var bodyText = ((document.body && document.body.innerText) || "").slice(0, 7000).toLowerCase();
         var categoryContext = (window.location.href + " " + (document.title || "") + " " + ((document.querySelector(".ipsBreadcrumb,[aria-label*=breadcrumb],.breadcrumb,h1") || {}).innerText || "")).replace(/[-_]/g, " ").toLowerCase();
         var supportedLanguage = /\b(?:malayalam|tamil|hindi|english)\b/i.test(categoryContext);
-        if (!supportedLanguage || bodyText.indexOf("movie collection") < 0) return;
+        var categoryReleaseCount = Array.from(document.querySelectorAll("a[href]")).filter(isReleaseLink).length;
+        if (!supportedLanguage || bodyText.indexOf("movie collection") < 0 || categoryReleaseCount < 2) return;
         Array.from(document.querySelectorAll("a[href]")).forEach(function(anchor) {
             if (anchor.getAttribute("data-k-universe-poster") === "1" || !isReleaseLink(anchor)) return;
             var href = anchor.href;
