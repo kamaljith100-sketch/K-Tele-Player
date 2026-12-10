@@ -3130,20 +3130,28 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
                 languages.forEach(function(item) {
                     panel.appendChild(makeLink(item,"display:inline-flex;align-items:center;min-height:42px;padding:0 14px;border-radius:9px;background:#282d37;color:#f3f6fc!important;text-decoration:none!important;font-weight:700;cursor:pointer;pointer-events:auto"));
                 });
+                var moviePosterGrid = document.createElement("div");
+                moviePosterGrid.style.cssText = "display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;width:100%";
                 var movieCardLinks = Object.create(null);
                 posters.forEach(function(item) {
                     var detail = item.href ? (topicCache[item.href] || {}) : {};
                     var cardTitle = detail.title || item.label;
                     var posterSrc = detail.poster || item.src;
                     var card = document.createElement("article");
-                    card.style.cssText = "display:flex;flex-direction:column;gap:10px;min-width:0;border-radius:12px;overflow:hidden;background:#202630;padding:10px";
-                    var posterLink = item.href ? makeLink({href:item.href,label:cardTitle,source:item.source},"display:block;width:100%;cursor:pointer;pointer-events:auto") : document.createElement("div");
+                    card.className = "ktele-movie-poster-card";
+                    card.style.cssText = "display:flex;flex-direction:column;gap:9px;min-width:0;border-radius:16px;overflow:hidden;background:linear-gradient(155deg,#172338,#101725 75%);padding:8px;border:1px solid rgba(118,190,255,.24);box-shadow:0 12px 28px rgba(0,0,0,.38)";
+                    var posterLink = item.href ? makeLink({href:item.href,label:cardTitle,source:item.source},"position:relative;display:block;width:100%;height:252px;overflow:hidden;border-radius:11px;cursor:pointer;pointer-events:auto") : document.createElement("div");
+                    posterLink.textContent = "";
                     var img = document.createElement("img");
                     img.src = posterSrc;
                     img.alt = cardTitle;
                     img.loading = "lazy";
-                    img.style.cssText = "display:block;width:100%;height:270px;object-fit:contain;border-radius:8px;background:#141820";
+                    img.style.cssText = "display:block;width:100%;height:100%;object-fit:cover;border-radius:11px;background:#141820;transition:transform .35s ease";
                     posterLink.appendChild(img);
+                    var posterShade = document.createElement("div");
+                    posterShade.textContent = cardTitle;
+                    posterShade.style.cssText = "position:absolute;left:0;right:0;bottom:0;padding:38px 10px 10px;background:linear-gradient(transparent,rgba(4,8,16,.94));color:#fff;font-size:14px;font-weight:800;line-height:1.25;text-shadow:0 2px 8px #000;overflow-wrap:anywhere";
+                    posterLink.appendChild(posterShade);
                     card.appendChild(posterLink);
                     var caption = makeLink({href:item.href,label:cardTitle,source:item.source},"display:block;padding:2px;color:#f3f6fc!important;font-size:16px;font-weight:700;line-height:1.4;overflow-wrap:anywhere;text-decoration:none!important;cursor:pointer");
                     card.appendChild(caption);
@@ -3200,8 +3208,9 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
                         }
                     });
                     }
-                    panel.appendChild(card);
+                    moviePosterGrid.appendChild(card);
                 });
+                panel.appendChild(moviePosterGrid);
                 if (!isMovieRulzListingPage) {
                 var movieExtraLinks = null;
                 function addMovieExtraLink(item,type) {
@@ -3224,26 +3233,32 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
             } else {
                 if (isWebHdCategory && topicItems.length) {
                     var releaseGrid = document.createElement("div");
-                    releaseGrid.style.cssText = "display:flex;flex-direction:column;gap:12px;width:100%";
+                    releaseGrid.style.cssText = "display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;width:100%";
                     var cardLinkSet = Object.create(null);
                     topicItems.forEach(function(item) {
                         var detail = topicCache[item.href] || {};
                         var listPoster = posters.find(function(poster) { return poster.href === item.href; });
                         var posterSrc = detail.poster || (listPoster && listPoster.src) || "";
                         var card = document.createElement("article");
-                        card.style.cssText = "display:flex;flex-direction:column;gap:10px;min-width:0;width:100%;box-sizing:border-box;border-radius:12px;overflow:hidden;background:#202630;padding:12px";
+                        card.className = "ktele-movie-poster-card";
+                        card.style.cssText = "display:flex;flex-direction:column;gap:8px;min-width:0;width:100%;box-sizing:border-box;border-radius:16px;overflow:hidden;background:linear-gradient(155deg,#172338,#101725 75%);padding:8px;border:1px solid rgba(118,190,255,.24);box-shadow:0 12px 28px rgba(0,0,0,.38)";
+                        var posterTitle = detail.title || item.label || pageTitle || "Movie";
+                        var posterLink = item.href ? makeLink({href:item.href,label:posterTitle,source:item.source},"position:relative;display:block;width:100%;height:230px;overflow:hidden;border-radius:11px;cursor:pointer;pointer-events:auto") : document.createElement("div");
+                        posterLink.textContent = "";
+                        posterLink.style.background = "radial-gradient(ellipse at 25% 15%,rgba(45,129,185,.55),transparent 40%),linear-gradient(145deg,#172b49,#211532 60%,#0a101c)";
                         if (posterSrc) {
-                            var posterLink = makeLink({href:item.href,label:detail.title || item.label,source:item.source},"display:block;width:100%;cursor:pointer;pointer-events:auto");
                             var img = document.createElement("img");
                             img.src = posterSrc;
-                            img.alt = detail.title || item.label;
+                            img.alt = posterTitle;
                             img.loading = "lazy";
-                            img.style.cssText = "display:block;width:100%;height:270px;object-fit:contain;border-radius:8px;background:#141820";
+                            img.style.cssText = "display:block;width:100%;height:100%;object-fit:cover;border-radius:11px;transition:transform .35s ease";
                             posterLink.appendChild(img);
-                            card.appendChild(posterLink);
                         }
-                        var titleLink = makeLink({href:item.href,label:detail.title || item.label,source:item.source},"display:block;padding:2px;color:#f3f6fc!important;font-size:16px;font-weight:700;line-height:1.4;overflow-wrap:anywhere;text-decoration:none!important;cursor:pointer");
-                        card.appendChild(titleLink);
+                        var posterShade = document.createElement("div");
+                        posterShade.textContent = posterTitle;
+                        posterShade.style.cssText = "position:absolute;left:0;right:0;bottom:0;padding:42px 10px 11px;background:linear-gradient(transparent,rgba(4,8,16,.96));color:#fff;font-size:14px;font-weight:800;line-height:1.25;text-shadow:0 2px 8px #000;overflow-wrap:anywhere";
+                        posterLink.appendChild(posterShade);
+                        card.appendChild(posterLink);
                         releaseGrid.appendChild(card);
                     });
                     panel.appendChild(releaseGrid);
