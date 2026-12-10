@@ -9038,7 +9038,7 @@ class MainActivity : ComponentActivity() {
                                 if (request.isForMainFrame && request.hasGesture() && !request.isRedirect) {
                                     mediaOnlySiteRequestMode.set(true)
                                 }
-                                if (!mediaOnlySiteRequestMode.get() && (isBlockedAdRequest(url) || isSuspiciousAdLandingUrl(url))) return true
+                                if (isBlockedAdRequest(url) || isSuspiciousAdLandingUrl(url)) return true
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
                                     request.isForMainFrame && !request.hasGesture() && !request.isRedirect &&
                                     isCrossSiteMainFrameNavigation(currentPageUrl, url)
@@ -9059,7 +9059,7 @@ class MainActivity : ComponentActivity() {
                                 view: WebView,
                                 url: String
                             ): Boolean {
-                                if (!mediaOnlySiteRequestMode.get() && (isBlockedAdRequest(url) || isSuspiciousAdLandingUrl(url))) return true
+                                if (isBlockedAdRequest(url) || isSuspiciousAdLandingUrl(url)) return true
                                 if (radioOnlyMode && !isAllowedMalayalamRadioUrl(url)) return true
                                 if (normalizeTorrentSource(url) != null) {
                                     playTorrentSource(url)
@@ -9076,7 +9076,7 @@ class MainActivity : ComponentActivity() {
                                 request: WebResourceRequest
                             ): WebResourceResponse? {
                                 val url = request.url.toString()
-                                if (!mediaOnlySiteRequestMode.get() && !isAutoEmbedUrl(currentPageUrl) &&
+                                if (!isAutoEmbedUrl(currentPageUrl) &&
                                     !isAutoEmbedUrl(url) &&
                                     (isBlockedAdRequest(url) || isSuspiciousAdLandingUrl(url))) {
                                     return WebResourceResponse(
@@ -9101,7 +9101,7 @@ class MainActivity : ComponentActivity() {
                                 view: WebView,
                                 url: String
                             ): WebResourceResponse? {
-                                if (!mediaOnlySiteRequestMode.get() && !isAutoEmbedUrl(currentPageUrl) &&
+                                if (!isAutoEmbedUrl(currentPageUrl) &&
                                     !isAutoEmbedUrl(url) &&
                                     isBlockedAdRequest(url)) {
                                     return WebResourceResponse(
