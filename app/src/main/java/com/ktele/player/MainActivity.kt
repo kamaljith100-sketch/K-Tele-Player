@@ -4224,6 +4224,7 @@ class MainActivity : ComponentActivity() {
     private var starmaxBotVideos by mutableStateOf(listOf<VideoItem>())
     private var starmaxBotBusy by mutableStateOf(false)
     private var starmaxBotError by mutableStateOf("")
+    private var starmaxBotActions by mutableStateOf(listOf<TelegramBotAction>())
     private var magicMoviesBotSearchOpen by mutableStateOf(false)
     private var magicMoviesBotChatId by mutableStateOf<Long?>(null)
     private var magicMoviesBotTitle by mutableStateOf("Magic Movies Bot")
@@ -4233,6 +4234,16 @@ class MainActivity : ComponentActivity() {
     private var magicMoviesBotVideos by mutableStateOf(listOf<VideoItem>())
     private var magicMoviesBotBusy by mutableStateOf(false)
     private var magicMoviesBotError by mutableStateOf("")
+    private var magicMoviesBotActions by mutableStateOf(listOf<TelegramBotAction>())
+    private data class TelegramBotAction(
+        val title: String,
+        val chatId: Long,
+        val messageId: Long,
+        val callbackData: ByteArray? = null,
+        val url: String? = null,
+        val sendAsText: Boolean = false
+    )
+
     private var iptvPlaylistUrl by mutableStateOf(DEFAULT_IPTV_PLAYLIST_URL)
     private var iptvChannels by mutableStateOf<List<IptvChannel>>(emptyList())
     private var iptvLoading by mutableStateOf(false)
@@ -4686,15 +4697,14 @@ class MainActivity : ComponentActivity() {
     }
 
 
-    private fun handleUpdate(
-        obj: TdApi.Object
-    ) {
+    private fun handleUpdate(obj: TdApi.Object) {
         if (obj is TdApi.UpdateAuthorizationState) {
             onAuthState(obj.authorizationState)
         } else if (obj is TdApi.UpdateNewMessage) {
             val incoming = obj.message
             val sender = incoming.senderId
-            if (sender is TdApi.MessageSenderUser && sender.userId != myUserId) {
+            val fromSelf = sender is TdApi.MessageSenderUser && sender.userId == myUserId
+            if (!fromSelf && (incoming.chatId == starmaxBotChatId || incoming.chatId == magicMoviesBotChatId)) {
                 val replyText = when (val content = incoming.content) {
                     is TdApi.MessageText -> content.text.text
                     is TdApi.MessageVideo -> content.caption.text.ifBlank { content.video.fileName.orEmpty() }
@@ -4702,20 +4712,64 @@ class MainActivity : ComponentActivity() {
                     else -> ""
                 }
                 val video = toItem(incoming)
+                val actions = extractTelegramBotActions(incoming)
                 if (incoming.chatId == starmaxBotChatId) {
                     runOnUiThread {
-                        if (replyText.isNotBlank()) starmaxBotMessages = (starmaxBotMessages + "Bot: " + replyText).takeLast(40)
-                        if (video != null) starmaxBotVideos = (starmaxBotVideos + video).distinctBy { it.messageId }.takeLast(30)
+                        if (replyText.isNotBlank()) starmaxBotMessages = (starmaxBotMessages + "Bot: " + replyText).takeLast(80)
+                        if (video != null) starmaxBotVideos = (starmaxBotVideos + video).distinctBy { it.messageId }.takeLast(60)
+                        if (actions.isNotEmpty()) starmaxBotActions = (starmaxBotActions + actions).distinctBy { "${it.chatId}:${it.messageId}:${it.title}" }.takeLast(120)
                         starmaxBotBusy = false
                     }
-                } else if (incoming.chatId == magicMoviesBotChatId) {
+                } else {
                     runOnUiThread {
-                        if (replyText.isNotBlank()) magicMoviesBotMessages = (magicMoviesBotMessages + "Bot: " + replyText).takeLast(40)
-                        if (video != null) magicMoviesBotVideos = (magicMoviesBotVideos + video).distinctBy { it.messageId }.takeLast(30)
+                        if (replyText.isNotBlank()) magicMoviesBotMessages = (magicMoviesBotMessages + "Bot: " + replyText).takeLast(80)
+                        if (video != null) magicMoviesBotVideos = (magicMoviesBotVideos + video).distinctBy { it.messageId }.takeLast(60)
+                        if (actions.isNotEmpty()) magicMoviesBotActions = (magicMoviesBotActions + actions).distinctBy { "${it.chatId}:${it.messageId}:${it.title}" }.takeLast(120)
                         magicMoviesBotBusy = false
                     }
                 }
             }
+        }
+    }
+
+    private fun extractTelegramBotActions(message: TdApi.Message): List<TelegramBotAction> {
+        val markup = message.replyMarkup ?: return emptyList()
+        val rows = markup.javaClass.fields.firstOrNull { it.name == "rows" }?.get(markup) as? Array<*> ?: return emptyList()
+        val isTextKeyboard = markup.javaClass.simpleName.contains("ShowKeyboard")
+        return rows.flatMap { row ->
+            (row as? Array<*>)?.mapNotNull { button ->
+                if (button == null) return@mapNotNull null
+                val title = button.javaClass.fields.firstOrNull { it.name == "text" }?.get(button) as? String ?: return@mapNotNull null
+                val type = button.javaClass.fields.firstOrNull { it.name == "type" }?.get(button)
+                val fields = type?.javaClass?.fields.orEmpty()
+                val data = fields.firstOrNull { it.name == "data" }?.get(type) as? ByteArray
+                val url = fields.firstOrNull { it.name == "url" }?.get(type) as? String
+                TelegramBotAction(title, message.chatId, message.id, data, url, isTextKeyboard)
+            } ?: emptyList()
+        }
+    }
+
+    private fun clickTelegramBotAction(action: TelegramBotAction, botChatId: Long?, isMagicMovies: Boolean) {
+        if (action.url != null) {
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Movie link", action.url))
+            Toast.makeText(this, "Link copied: " + action.url, Toast.LENGTH_LONG).show()
+            return
+        }
+        val data = action.callbackData
+        if (data != null) {
+            val request = TdApi.GetCallbackQueryAnswer(action.chatId, action.messageId, TdApi.CallbackQueryPayloadData(data))
+            client?.send(request, Client.ResultHandler { result ->
+                runOnUiThread {
+                    if (result is TdApi.Error) Toast.makeText(this, "Could not open result: " + result.message, Toast.LENGTH_LONG).show()
+                }
+            }) ?: Toast.makeText(this, "Sign in to Telegram first.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (action.sendAsText) {
+            if (isMagicMovies) sendMagicMoviesBotMessage(action.title) else sendStarmaxBotMessage(action.title)
+        } else {
+            Toast.makeText(this, "This bot button does not expose a direct link.", Toast.LENGTH_LONG).show()
         }
     }
     private fun onAuthState(
@@ -8366,6 +8420,7 @@ class MainActivity : ComponentActivity() {
                     if (query.isNotEmpty()) {
                         starmaxBotMessages = emptyList()
                         starmaxBotVideos = emptyList()
+                        starmaxBotActions = emptyList()
                         starmaxBotSearchQuery = ""
                         sendStarmaxBotMessage(query)
                     }
@@ -8381,6 +8436,9 @@ class MainActivity : ComponentActivity() {
             LazyColumn(modifier = Modifier.weight(1f)) {
                 items(starmaxBotMessages) { result ->
                     Text(result, modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp))
+                }
+                items(starmaxBotActions) { action ->
+                    OutlinedButton(onClick = { clickTelegramBotAction(action, starmaxBotChatId, false) }, modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) { Text(action.title) }
                 }
                 items(starmaxBotVideos) { video ->
                     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
@@ -8424,6 +8482,7 @@ class MainActivity : ComponentActivity() {
                 if (query.isNotEmpty()) {
                     magicMoviesBotMessages = emptyList()
                     magicMoviesBotVideos = emptyList()
+                    magicMoviesBotActions = emptyList()
                     magicMoviesBotSearchQuery = ""
                     sendMagicMoviesBotMessage(query)
                 }
@@ -8437,6 +8496,9 @@ class MainActivity : ComponentActivity() {
             Spacer(modifier = Modifier.height(10.dp))
             LazyColumn(modifier = Modifier.weight(1f)) {
                 items(magicMoviesBotMessages) { result -> Text(result, modifier = Modifier.fillMaxWidth().padding(vertical = 7.dp)) }
+                items(magicMoviesBotActions) { action ->
+                    OutlinedButton(onClick = { clickTelegramBotAction(action, magicMoviesBotChatId, true) }, modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) { Text(action.title) }
+                }
                 items(magicMoviesBotVideos) { video ->
                     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
                         Column(modifier = Modifier.fillMaxWidth().clickable { playing = video }.focusable()) {
