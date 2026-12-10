@@ -9136,8 +9136,8 @@ class MainActivity : ComponentActivity() {
                                     })();
                                 """.trimIndent(), null)
                                 if (mediaOnlySiteSession) view.evaluateJavascript(LANGUAGE_CATEGORY_MENU_HOOK, null)
+                                view.evaluateJavascript(POPUP_BLOCKER_HOOK, null)
                                 if (!mediaOnlySiteRequestMode.get()) {
-                                    view.evaluateJavascript(POPUP_BLOCKER_HOOK, null)
                                     view.evaluateJavascript(PROMOTIONAL_LANDING_BLOCK_HOOK, null)
 
                                     if (linksPhotosOnly && mediaOnlySiteSession) applyLinksPhotosOnly(view)
@@ -9156,10 +9156,7 @@ class MainActivity : ComponentActivity() {
                                             var form = event.target;
                                             if (form && form.target && form.target.toLowerCase() !== '_self') form.target = '_self';
                                         }, true);
-                                        window.open = function(url) {
-                                            if (url) window.location.href = url;
-                                            return window;
-                                        };
+                                        window.open = function() { return null; };
                                     })();
                                 """.trimIndent(), null)
                                 if (isAutoEmbedUrl(url)) {
