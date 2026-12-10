@@ -3038,6 +3038,28 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
                     container.appendChild(makeLink({href:item.href,label:torrentLabel,source:item.source},"display:block;max-width:100%;box-sizing:border-box;padding:11px;border-radius:8px;background:#202630;color:#23d5f3!important;overflow-wrap:anywhere;text-decoration:underline!important;font-weight:700;cursor:pointer;pointer-events:auto"));
                     return;
                 }
+                var sourceLabel = String(item.label || "").trim();
+                if (/FSLv2\s*Server/i.test(sourceLabel)) {
+                    var fslHref = String(item.href || "");
+                    var playButton = document.createElement("button");
+                    playButton.type = "button";
+                    playButton.setAttribute("aria-label", "Play FSLv2 Server with K Universe");
+                    playButton.style.cssText = "display:flex;align-items:center;justify-content:center;gap:12px;width:100%;min-height:56px;padding:12px 18px;border:1px solid rgba(81,220,255,.55);border-radius:16px;background:linear-gradient(100deg,#08b9dc,#1678db 60%,#7d43d8);box-shadow:0 10px 28px rgba(0,173,226,.24);color:#fff;font-weight:800;font-size:16px;cursor:pointer";
+                    var kMark = document.createElement("span");
+                    kMark.textContent = "K";
+                    kMark.style.cssText = "display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:50%;background:#fff;color:#147dbb;font-weight:900;font-size:19px";
+                    var playLabel = document.createElement("span");
+                    playLabel.textContent = "K-UNIVERSE  ·  PLAY NOW";
+                    playButton.appendChild(kMark); playButton.appendChild(playLabel);
+                    playButton.addEventListener("click", function(event) {
+                        event.preventDefault(); event.stopPropagation();
+                        var bridge = window.KTeleTorrent;
+                        if (bridge && typeof bridge.playDirectMedia === "function") bridge.playDirectMedia(fslHref);
+                        else window.location.assign(fslHref);
+                    });
+                    container.appendChild(playButton);
+                    return;
+                }
                 var href = String(item.href || "");
                 var path = "";
                 try { path = new URL(href, window.location.href).pathname.toLowerCase(); } catch (error) {}
@@ -3302,7 +3324,8 @@ private fun isBlockedAdRequest(rawUrl: String): Boolean {
     val parsed = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return false
     val host = parsed.host?.lowercase() ?: return false
     val lowerUrl = rawUrl.lowercase()
-    return BLOCKED_AD_HOST_MARKERS.any { host == it || host.endsWith(".$it") } ||
+    val adSubdomain = host.split('.').any { it in setOf("ad", "ads", "adserver", "adservice", "adnetwork", "adserving", "popunder", "popads", "advertising", "tracker", "tracking") }
+    return adSubdomain || BLOCKED_AD_HOST_MARKERS.any { host == it || host.endsWith(".$it") } ||
         BLOCKED_AD_PATH_MARKERS.any { lowerUrl.contains(it) }
 }
 private fun isSuspiciousAdLandingUrl(rawUrl: String): Boolean {
@@ -7781,33 +7804,25 @@ class MainActivity : ComponentActivity() {
                                            }
                                            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                                                val url = request.url.toString()
-                                               if (!isAutoEmbedUrl(view.url?.toString().orEmpty()) &&
-                                                   !isAutoEmbedUrl(url) &&
-                                                   isBlockedAdRequest(url)) return true
+                                               if (isBlockedAdRequest(url)) return true
                                                val scheme = request.url.scheme.orEmpty().lowercase()
                                                return scheme != "http" && scheme != "https"
                                            }
                                            @Suppress("DEPRECATION")
                                            override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
-                                               if (!isAutoEmbedUrl(view.url?.toString().orEmpty()) &&
-                                                   !isAutoEmbedUrl(url) &&
-                                                   isBlockedAdRequest(url)) return true
+                                               if (isBlockedAdRequest(url)) return true
                                                val scheme = Uri.parse(url).scheme.orEmpty().lowercase()
                                                return scheme != "http" && scheme != "https"
                                            }
                                            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                                               if (!isAutoEmbedUrl(currentPageUrl) &&
-                                                    !isAutoEmbedUrl(request.url.toString()) &&
-                                                    isBlockedAdRequest(request.url.toString())) {
+                                               if (isBlockedAdRequest(request.url.toString())) {
                                                     return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
                                                 }
                                                return super.shouldInterceptRequest(view, request)
                                            }
                                            @Suppress("DEPRECATION")
                                            override fun shouldInterceptRequest(view: WebView, url: String): WebResourceResponse? {
-                                               if (!isAutoEmbedUrl(currentPageUrl) &&
-                                                !isAutoEmbedUrl(url) &&
-                                                isBlockedAdRequest(url)) return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
+                                               if (isBlockedAdRequest(url)) return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
                                                return super.shouldInterceptRequest(view, url)
                                            }
                                            override fun onPageFinished(view: WebView, url: String) {
