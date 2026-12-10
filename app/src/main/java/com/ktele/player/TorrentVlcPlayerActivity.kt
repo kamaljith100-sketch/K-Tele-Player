@@ -48,7 +48,7 @@ class TorrentVlcPlayerActivity : Activity() {
     private var videoLayout: VLCVideoLayout? = null
     private var selectedSubtitleTrack = -1
     private var selectedSubtitleName: String? = null
-    private var fillScreen = false
+    private var fillScreen = true
     private var subtitleColorName = "White"
     private val subtitleColorValues = linkedMapOf(
         "White" to "16777215",
@@ -191,7 +191,7 @@ class TorrentVlcPlayerActivity : Activity() {
 
     private fun pick(title: String, tracks: Array<MediaPlayer.TrackDescription>?, set: (Int) -> Unit) {
         if (tracks == null || tracks.isEmpty()) {
-            Toast.makeText(this, "Tracks à´à´²àµà´²", Toast.LENGTH_SHORT).show(); return
+            Toast.makeText(this, "Tracks Ã Â´ÂÃ Â´Â²Ã ÂµÂÃ Â´Â²", Toast.LENGTH_SHORT).show(); return
         }
         AlertDialog.Builder(this@TorrentVlcPlayerActivity).setTitle(title)
             .setItems(tracks.map { it.name ?: "Track ${it.id}" }.toTypedArray()) { _, i -> set(tracks[i].id) }
@@ -224,7 +224,7 @@ class TorrentVlcPlayerActivity : Activity() {
             textSize = 12f
             gravity = Gravity.CENTER_VERTICAL
         }
-        val bBack = pill("â¹")
+        val bBack = pill("Ã¢ÂÂ¹")
         val title = TextView(this).apply {
             text = TorrentVlcSession.title.ifBlank { "Now Playing" }
             setTextColor(Color.WHITE)
@@ -232,16 +232,16 @@ class TorrentVlcPlayerActivity : Activity() {
             maxLines = 1
             setPadding(dp(14), 0, dp(8), 0)
         }
-        val bPlay = pill("â¡", 22f)
-        val bBack10 = pill("â¶ 10")
-        val bForward10 = pill("10 â·")
+        val bPlay = pill("Ã¢ÂÂ¡", 22f)
+        val bBack10 = pill("Ã¢ÂÂ¶ 10")
+        val bForward10 = pill("10 Ã¢ÂÂ·")
         val bAudio = pill("Audio")
         val bTracks = pill("Tracks")
         val bSubs = pill("Subtitles")
         val bColor = pill("Color")
-        val bFit = pill("Aspect: Fit")
+        val bFit = pill(if (fillScreen) "Aspect: Fill" else "Aspect: Fit")
         val bLock = pill("Lock")
-        val unlock = pill("ð Locked Â· Tap to unlock").apply { visibility = View.GONE }
+        val unlock = pill("Ã°ÂÂÂ Locked ÃÂ· Tap to unlock").apply { visibility = View.GONE }
         val gestureHint = TextView(this).apply {
             setTextColor(Color.WHITE)
             textSize = 15f
@@ -423,7 +423,7 @@ class TorrentVlcPlayerActivity : Activity() {
                     if (player?.isPlaying == true) ui.postDelayed(hideControls, 4_000)
                 }
                 fun updatePlayButton() {
-                    bPlay.text = if (player?.isPlaying == true) "â¡" else "â¶"
+                    bPlay.text = if (player?.isPlaying == true) "Ã¢ÂÂ¡" else "Ã¢ÂÂ¶"
                 }
                 bBack.setOnClickListener { finish() }
                 bFit.setOnClickListener {
@@ -446,14 +446,14 @@ class TorrentVlcPlayerActivity : Activity() {
                     val mp = player ?: return
                     val length = mp.length
                     if (length <= 0L) return
-                    time.text = "Seekingâ¦"
+                    time.text = "SeekingÃ¢ÂÂ¦"
                     mp.time = (mp.time + deltaMs).coerceIn(0L, length)
                     controls.visibility = View.VISIBLE
                     scheduleControlsHide()
                 }
                 bBack10.setOnClickListener { seekBy(-10_000L) }
                 bForward10.setOnClickListener { seekBy(10_000L) }
-                // Stereo: VLC à´¶à´¬àµà´¦à´ à´¡àµà´àµà´¡àµ à´àµà´¯àµà´¤àµ à´«àµàµº/à´¹àµà´¡àµâà´«àµà´£à´¿àµ½. Dolby: HDMI/receiver-à´²àµà´àµà´àµ E-AC-3 passthrough
+                // Stereo: VLC Ã Â´Â¶Ã Â´Â¬Ã ÂµÂÃ Â´Â¦Ã Â´Â Ã Â´Â¡Ã ÂµÂÃ Â´ÂÃ ÂµÂÃ Â´Â¡Ã ÂµÂ Ã Â´ÂÃ ÂµÂÃ Â´Â¯Ã ÂµÂÃ Â´Â¤Ã ÂµÂ Ã Â´Â«Ã ÂµÂÃ ÂµÂº/Ã Â´Â¹Ã ÂµÂÃ Â´Â¡Ã ÂµÂÃ¢ÂÂÃ Â´Â«Ã ÂµÂÃ Â´Â£Ã Â´Â¿Ã ÂµÂ½. Dolby: HDMI/receiver-Ã Â´Â²Ã ÂµÂÃ Â´ÂÃ ÂµÂÃ Â´ÂÃ ÂµÂ E-AC-3 passthrough
                 bAudio.setOnClickListener {
                     passthrough = !passthrough
                     player?.setAudioDigitalOutputEnabled(passthrough)
@@ -488,7 +488,7 @@ class TorrentVlcPlayerActivity : Activity() {
                     override fun onStartTrackingTouch(s: SeekBar?) { dragging = true }
                     override fun onStopTrackingTouch(s: SeekBar?) {
                         dragging = false
-                        time.text = "Seekingâ¦"
+                        time.text = "SeekingÃ¢ÂÂ¦"
                         player?.position = (s?.progress ?: 0) / 1000f
                         scheduleControlsHide()
                     }
@@ -509,6 +509,13 @@ class TorrentVlcPlayerActivity : Activity() {
             } catch (e: Exception) {
             status.visibility = View.VISIBLE
             status.text = "Error: " + (e.message ?: e.javaClass.simpleName)
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        videoLayout?.post {
+            player?.let { currentPlayer -> runCatching { applyVideoAspect(currentPlayer) } }
         }
     }
 
