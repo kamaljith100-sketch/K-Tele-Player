@@ -3017,7 +3017,10 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
             panel.id = "ktele-language-category-menu";
             panel.setAttribute("aria-label", "Language categories, posters and media links");
         }
-        panel.style.cssText = "display:flex;flex-direction:column;gap:12px;box-sizing:border-box;min-height:100vh;padding:14px;background:#101319;color:#f2f4f8;font:14px sans-serif;position:relative;z-index:2147483647;pointer-events:auto";
+        panel.style.cssText = "display:flex;flex-direction:column;gap:16px;box-sizing:border-box;min-height:100vh;padding:18px;background:radial-gradient(ellipse at 15% 0%,rgba(36,111,180,.32),transparent 42%),radial-gradient(ellipse at 92% 18%,rgba(110,45,157,.24),transparent 38%),linear-gradient(155deg,#080d18,#111927 58%,#090d16);color:#f2f4f8;font:14px sans-serif;position:relative;z-index:2147483647;pointer-events:auto";
+        var cinemaStyle = document.getElementById("ktele-cinematic-effects");
+        if (!cinemaStyle) { cinemaStyle = document.createElement("style"); cinemaStyle.id = "ktele-cinematic-effects"; (document.head || document.documentElement).appendChild(cinemaStyle); }
+        cinemaStyle.textContent = "@keyframes kteleCinematicIn{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:translateY(0)}}#ktele-language-category-menu article{border:1px solid rgba(117,189,255,.16)!important;box-shadow:0 12px 32px rgba(0,0,0,.34),inset 0 1px rgba(255,255,255,.035);animation:kteleCinematicIn .45s ease both;transition:transform .2s ease,box-shadow .2s ease,border-color .2s ease}#ktele-language-category-menu article:active{transform:scale(.985);box-shadow:0 5px 16px rgba(24,190,236,.22)}#ktele-language-category-menu a{transition:filter .18s ease,transform .18s ease}#ktele-language-category-menu a:active{filter:brightness(1.2);transform:scale(.985)}@media(prefers-reduced-motion:reduce){#ktele-language-category-menu *,#ktele-language-category-menu *:before,#ktele-language-category-menu *:after{animation-duration:.01ms!important;transition-duration:.01ms!important}}";
         var signatureItems = isWebHdCategory ? topicItems : moviePosterItems;
         var topicSignature = signatureItems.map(function(item) {
             var detail = topicCache[item.href];
@@ -3073,12 +3076,27 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
 
             var onlyVideoLinks = (torrentLinks.length + videoLinks.length) > 0;
             if (onlyVideoLinks) {
+                var hero = document.createElement("header");
+                hero.style.cssText = "display:flex;flex-direction:column;gap:8px;padding:22px 18px;border-radius:18px;background:linear-gradient(120deg,rgba(20,39,67,.96),rgba(45,22,72,.9)),linear-gradient(135deg,#16243c,#201535);border:1px solid rgba(112,190,255,.3);box-shadow:0 18px 42px rgba(0,0,0,.38);animation:kteleCinematicIn .5s ease both";
+                var eyebrow = document.createElement("div");
+                eyebrow.textContent = "K UNIVERSE  •  CINEMA";
+                eyebrow.style.cssText = "color:#65dcf3;font-size:11px;font-weight:800;letter-spacing:2px";
                 var mediaHeading = document.createElement("div");
                 mediaHeading.textContent = pageTitle || "Available video links";
-                mediaHeading.style.cssText = "color:#f3f6fc;font-size:18px;font-weight:700;padding:8px 2px";
-                panel.appendChild(mediaHeading);
-                torrentLinks.forEach(function(item) { addMediaLink(panel,item,"magnet"); });
-                videoLinks.forEach(function(item) { addMediaLink(panel,item,"video"); });
+                mediaHeading.style.cssText = "color:#fff;font-size:21px;font-weight:800;line-height:1.3;text-shadow:0 3px 18px rgba(65,166,255,.25)";
+                hero.appendChild(eyebrow); hero.appendChild(mediaHeading); panel.appendChild(hero);
+                var mediaIndex = 0;
+                function appendCinematicLink(item,type) {
+                    mediaIndex++;
+                    var card = document.createElement("article");
+                    card.style.cssText = "display:flex;flex-direction:column;gap:10px;padding:14px;border-radius:16px;background:linear-gradient(145deg,rgba(24,37,58,.96),rgba(15,23,37,.98));animation-delay:" + Math.min(mediaIndex*70,420) + "ms";
+                    var label = document.createElement("div");
+                    label.textContent = String(mediaIndex).padStart(2,"0") + "  •  " + (type === "magnet" ? "TORRENT SOURCE" : "VIDEO / SERVER LINK");
+                    label.style.cssText = "color:#85bfff;font-size:10px;font-weight:800;letter-spacing:1.5px";
+                    card.appendChild(label); addMediaLink(card,item,type); panel.appendChild(card);
+                }
+                torrentLinks.forEach(function(item) { appendCinematicLink(item,"magnet"); });
+                videoLinks.forEach(function(item) { appendCinematicLink(item,"video"); });
             } else if (isTamilMvForumsHome) {
                 languages.forEach(function(item) {
                     panel.appendChild(makeLink(item,"display:flex;align-items:center;min-height:52px;padding:0 16px;border-radius:10px;background:#282d37;color:#f3f6fc!important;text-decoration:none!important;font-weight:700;cursor:pointer;pointer-events:auto"));
