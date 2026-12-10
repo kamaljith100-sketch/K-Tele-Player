@@ -9214,6 +9214,29 @@ class MainActivity : ComponentActivity() {
                             ) {
                                 urlText = url
                                 pageLoading = false
+                                var verificationBlockStarted = false
+                                fun checkVerificationDestination(remainingChecks: Int) {
+                                    view.evaluateJavascript("""
+                                        (function() {
+                                            var text = ((document.body && document.body.innerText) || "").toLowerCase();
+                                            var hasSignIn = text.indexOf("sign in") >= 0 || text.indexOf("sign-in") >= 0;
+                                            var hasHumanCheck = text.indexOf("i'm human") >= 0 || text.indexOf("verify you're human") >= 0 || text.indexOf("verify you are human") >= 0 || text.indexOf("captcha") >= 0;
+                                            var hasPassword = !!document.querySelector('input[type="password"]');
+                                            return hasSignIn && hasHumanCheck && hasPassword;
+                                        })();
+                                    """.trimIndent()) { result ->
+                                        if (result == "true" && !verificationBlockStarted) {
+                                            verificationBlockStarted = true
+                                            view.post {
+                                                Toast.makeText(view.context, "Blocked a sign-in/verification page", Toast.LENGTH_SHORT).show()
+                                                if (view.canGoBack()) view.goBack() else view.loadUrl("about:blank")
+                                            }
+                                        } else if (!verificationBlockStarted && remainingChecks > 0) {
+                                            view.postDelayed({ checkVerificationDestination(remainingChecks - 1) }, 850L)
+                                        }
+                                    }
+                                }
+                                checkVerificationDestination(6)
                                 view.evaluateJavascript(TORRENT_LINK_HOOK, null)
                                 view.evaluateJavascript(WEB_DOWNLOAD_CHOICE_HOOK, null)
                                 view.evaluateJavascript(DVDPLAY_BRANDING_HOOK, null)
