@@ -5343,7 +5343,7 @@ class MainActivity : ComponentActivity() {
         val title = item.title
         val parsedVideo = Regex("(?i)(2160p|4k|uhd|1440p|1080p|720p|480p|360p)").find(title)?.value
         val video = item.videoQuality.ifBlank { parsedVideo?.let { if (it.equals("uhd", true)) "UHD/2160p" else it.lowercase() } ?: "Not listed" }
-        val parsedAudio = Regex("(?i)(Dolby\s*Atmos|DDP\s*5\.1|DD\+\s*5\.1|E-?AC-?3|DTS[- ]?HD(?:\s?MA)?|DTS|DD\s?5\.1|AC-?3|AAC(?:\s?2\.0)?|FLAC|7\.1|5\.1|2\.0)")
+        val parsedAudio = Regex("""(?i)(Dolby\s*Atmos|DDP\s*5\.1|DD\+\s*5\.1|E-?AC-?3|DTS[- ]?HD(?:\s?MA)?|DTS|DD\s?5\.1|AC-?3|AAC(?:\s?2\.0)?|FLAC|7\.1|5\.1|2\.0)""")
             .findAll(title).map { it.value.trim() }.distinct().toList()
         val audio = item.audioQualities.filter { it.isNotBlank() }.distinct().joinToString(" / ").ifBlank { parsedAudio.joinToString(" / ").ifBlank { "Not listed" } }
         return "Video: $video   ·   Audio: $audio"
