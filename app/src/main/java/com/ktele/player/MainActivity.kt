@@ -9331,6 +9331,7 @@ class MainActivity : ComponentActivity() {
         var linksPhotosOnly by remember(initialUrl) { mutableStateOf(false) }
         var mediaOnlySiteSession by remember(initialUrl) { mutableStateOf(isMediaOnlySitePage(initialUrl)) }
         val mediaOnlySiteRequestMode = remember(initialUrl) { java.util.concurrent.atomic.AtomicBoolean(true) }
+        val nativeBrowserTapAtMs = remember(initialUrl) { java.util.concurrent.atomic.AtomicLong(0L) }
         var mediaOnlySiteKind by remember(initialUrl) { mutableStateOf(when { isTamilMvPage(initialUrl) -> "tamil"; isMovieRulzPage(initialUrl) -> "movierulz"; else -> "" }) }
         var fullPageOverride by remember(initialUrl) { mutableStateOf(false) }
 
@@ -9867,6 +9868,12 @@ class MainActivity : ComponentActivity() {
                         settings.allowContentAccess = true
                         settings.allowFileAccess = true
                         setPadding(0, toolbarTotalHeight, 0, 0)
+                        setOnTouchListener { _, event ->
+                            if (event.actionMasked == android.view.MotionEvent.ACTION_UP) {
+                                nativeBrowserTapAtMs.set(android.os.SystemClock.elapsedRealtime())
+                            }
+                            false
+                        }
                         val webViewForUi = this
                         clipToPadding = true
                         addJavascriptInterface(object {
@@ -9947,7 +9954,10 @@ class MainActivity : ComponentActivity() {
                             // WebView.getUrl() is not allowed (it crashes on Android 16).
                             @Volatile private var currentPageUrl: String = browserStartUrl
                             @Volatile private var userNavigationExpiresAtMs: Long = 0L
-                            private fun hasRecentUserNavigation(): Boolean = android.os.SystemClock.elapsedRealtime() < userNavigationExpiresAtMs
+                            private fun hasRecentNativeTap(): Boolean =
+                                android.os.SystemClock.elapsedRealtime() - nativeBrowserTapAtMs.get() in 0L..2_500L
+                            private fun hasRecentUserNavigation(): Boolean =
+                                android.os.SystemClock.elapsedRealtime() < userNavigationExpiresAtMs || hasRecentNativeTap()
 
                             override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
                                 if (!isBlockedAdNavigation(url, hasRecentUserNavigation())) {
@@ -10023,14 +10033,16 @@ class MainActivity : ComponentActivity() {
                                 if (request.isForMainFrame && request.hasGesture() && !request.isRedirect) {
                                     mediaOnlySiteRequestMode.set(true)
                                 }
-                                if (request.isForMainFrame && request.hasGesture() && !request.isRedirect &&
+                                val recentNativeTap = request.isForMainFrame && hasRecentNativeTap()
+                                if (request.isForMainFrame && (request.hasGesture() || recentNativeTap) && !request.isRedirect &&
                                     !isBlockedAdHost(url) && !isExplicitAdultDestination(url) && !isSuspiciousAdLandingUrl(url)) {
                                     userNavigationExpiresAtMs = android.os.SystemClock.elapsedRealtime() + 10_000L
                                 }
-                                val selectedLink = request.isForMainFrame && (request.hasGesture() || (request.isRedirect && hasRecentUserNavigation()))
+                                val selectedLink = request.isForMainFrame &&
+                                    (request.hasGesture() || recentNativeTap || (request.isRedirect && hasRecentUserNavigation()))
                                 if (isBlockedAdNavigation(url, selectedLink)) return true
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
-                                    request.isForMainFrame && !request.hasGesture() && !request.isRedirect &&
+                                    request.isForMainFrame && !request.hasGesture() && !recentNativeTap && !request.isRedirect &&
                                     isCrossSiteMainFrameNavigation(currentPageUrl, url)
                                 ) return true
                                 if (radioOnlyMode && !isAllowedMalayalamRadioUrl(url)) return true
