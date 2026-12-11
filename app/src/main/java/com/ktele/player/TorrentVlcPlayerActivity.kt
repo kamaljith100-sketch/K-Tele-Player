@@ -50,6 +50,11 @@ class TorrentVlcPlayerActivity : Activity() {
     private var controlsPanel: View? = null
     private var playerOpenedAtMs = 0L
     private var vlcStartedAtMs = 0L
+    private var seekStartedAtMs = 0L
+    private var seekStartedFromMs = 0L
+    private var seekTargetMs = 0L
+    private var seekBytesAtStart = 0L
+    private var seekPending = false
     private var isRemoteTelegramStream = false
 
     private fun nowMs(): Long = System.nanoTime() / 1_000_000L
@@ -75,6 +80,41 @@ class TorrentVlcPlayerActivity : Activity() {
             (bytes / mb).toString() + "." + ((bytes % mb) * 10L / mb).toString() + " MB"
         } else {
             (bytes / 1024L).toString() + " KB"
+        }
+    }
+
+    private fun updateSeekTimingBadge() {
+        if (seekStartedAtMs <= 0L) return
+        val start = if (vlcStartedAtMs > 0L) "VLC start: " + elapsedLabel(vlcStartedAtMs - playerOpenedAtMs) else "VLC start: waiting"
+        val seekTime = if (seekPending) "Seeking ${fmt(seekTargetMs)}" else "Seek ${fmt(seekTargetMs)}"
+        val data = if (isRemoteTelegramStream) {
+            "+" + dataSizeLabel((TorrentVlcSession.telegramBytesSentToVlc - seekBytesAtStart).coerceAtLeast(0L))
+        } else {
+            "data n/a"
+        }
+        timingBadge?.text = "$start\n$seekTime · ${elapsedLabel(nowMs() - seekStartedAtMs)} · $data"
+        updateTimingBadgeVisibility()
+    }
+
+    private fun beginSeek(mp: MediaPlayer, targetMs: Long) {
+        val length = mp.length
+        if (length <= 0L) return
+        seekStartedAtMs = nowMs()
+        seekStartedFromMs = mp.time.coerceAtLeast(0L)
+        seekTargetMs = targetMs.coerceIn(0L, length)
+        seekBytesAtStart = TorrentVlcSession.telegramBytesSentToVlc
+        seekPending = true
+        updateSeekTimingBadge()
+        mp.time = seekTargetMs
+        ui.removeCallbacks(seekMetricsTicker)
+        ui.post(seekMetricsTicker)
+    }
+
+    private val seekMetricsTicker = object : Runnable {
+        override fun run() {
+            if (!seekPending) return
+            updateSeekTimingBadge()
+            ui.postDelayed(this, 250L)
         }
     }
 
@@ -197,11 +237,15 @@ class TorrentVlcPlayerActivity : Activity() {
                     if (player !== mp) return@post
                     if (vlcStartedAtMs == 0L) vlcStartedAtMs = nowMs()
                     val firstDataAt = TorrentVlcSession.firstTelegramDataAtMs
-                    timingBadge?.text = if (isRemoteTelegramStream) {
-                        val dataLabel = if (firstDataAt > 0L) "First data: " + elapsedLabel(firstDataAt - playerOpenedAtMs) else "First data: n/a"
-                        dataLabel + "  ·  VLC start: " + elapsedLabel(vlcStartedAtMs - playerOpenedAtMs)
+                    if (seekPending) {
+                        updateSeekTimingBadge()
                     } else {
-                        "VLC start: " + elapsedLabel(vlcStartedAtMs - playerOpenedAtMs)
+                        timingBadge?.text = if (isRemoteTelegramStream) {
+                            val dataLabel = if (firstDataAt > 0L) "First data: " + elapsedLabel(firstDataAt - playerOpenedAtMs) else "First data: n/a"
+                            dataLabel + "  ·  VLC start: " + elapsedLabel(vlcStartedAtMs - playerOpenedAtMs)
+                        } else {
+                            "VLC start: " + elapsedLabel(vlcStartedAtMs - playerOpenedAtMs)
+                        }
                     }
                     updateTimingBadgeVisibility()
                     ui.removeCallbacks(loadingTicker)
@@ -220,6 +264,20 @@ class TorrentVlcPlayerActivity : Activity() {
                         selectedSubtitleTrack = trackId
                     }
                     if (!resumePlaying) runCatching { mp.pause() }
+                }
+            } else if (event.type == MediaPlayer.Event.TimeChanged) {
+                ui.post {
+                    if (player !== mp || !seekPending) return@post
+                    val reachedTarget = if (seekTargetMs >= seekStartedFromMs) {
+                        mp.time >= (seekTargetMs - 2_000L).coerceAtLeast(0L)
+                    } else {
+                        mp.time <= seekTargetMs + 2_000L
+                    }
+                    if (reachedTarget) {
+                        seekPending = false
+                        ui.removeCallbacks(seekMetricsTicker)
+                        updateSeekTimingBadge()
+                    }
                 }
             } else if (event.type == MediaPlayer.Event.EncounteredError) {
                 ui.post {
@@ -568,8 +626,9 @@ class TorrentVlcPlayerActivity : Activity() {
                     val mp = player ?: return
                     val length = mp.length
                     if (length <= 0L) return
+                    val target = (mp.time + deltaMs).coerceIn(0L, length)
                     time.text = "Seeking…"
-                    mp.time = (mp.time + deltaMs).coerceIn(0L, length)
+                    beginSeek(mp, target)
                     setControlsVisible(true)
                     scheduleControlsHide()
                 }
@@ -611,7 +670,7 @@ class TorrentVlcPlayerActivity : Activity() {
                     override fun onStopTrackingTouch(s: SeekBar?) {
                         dragging = false
                         time.text = "Seeking…"
-                        player?.position = (s?.progress ?: 0) / 1000f
+                        player?.let { mp -> beginSeek(mp, (s?.progress ?: 0) * mp.length / 1000L) }
                         scheduleControlsHide()
                     }
                 })
