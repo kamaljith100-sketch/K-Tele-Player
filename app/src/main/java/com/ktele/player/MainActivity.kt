@@ -3359,8 +3359,28 @@ private fun isAutoEmbedUrl(rawUrl: String): Boolean {
     return host == "autoembed.app" || host.endsWith(".autoembed.app")
 }
 
+private fun isFastServerSharePage(rawUrl: String): Boolean {
+    val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return false
+    val host = uri.host?.lowercase().orEmpty()
+    val prefix = host.substringBefore(".dotflix.website")
+    val validHost = host.endsWith(".dotflix.website") && prefix.startsWith("dt") && prefix.drop(2).isNotEmpty() && prefix.drop(2).all { it.isDigit() }
+    val fileId = uri.path.orEmpty().removePrefix("/share/")
+    return uri.scheme == "https" && validHost && uri.path.orEmpty().startsWith("/share/") && fileId.isNotBlank() && !fileId.contains("/")
+}
+
+private fun isAllowedFastServerResource(rawUrl: String): Boolean {
+    val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return false
+    val host = uri.host?.lowercase().orEmpty()
+    val prefix = host.substringBefore(".dotflix.website")
+    val validHost = host.endsWith(".dotflix.website") && prefix.startsWith("dt") && prefix.drop(2).isNotEmpty() && prefix.drop(2).all { it.isDigit() }
+    if (!validHost || uri.scheme != "https") return false
+    val path = uri.path.orEmpty()
+    return path.startsWith("/share/") || path.startsWith("/_next/static/") || path == "/dotflix-mark.svg" || path == "/favicon.ico" || path.startsWith("/api/")
+}
+
 private fun isBlockedAdRequest(rawUrl: String): Boolean {
     if (isExplicitAdultDestination(rawUrl)) return true
+    if (isAllowedFastServerResource(rawUrl)) return false
     if (isAutoEmbedUrl(rawUrl)) return false
 
     val parsed = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return false
@@ -3372,6 +3392,7 @@ private fun isBlockedAdRequest(rawUrl: String): Boolean {
 }
 
 private fun isBlockedAdHost(rawUrl: String): Boolean {
+    if (isAllowedFastServerResource(rawUrl)) return false
     val host = runCatching { Uri.parse(rawUrl).host?.lowercase() }.getOrNull() ?: return false
     val adSubdomain = host.split('.').any { it in setOf("ad", "ads", "adserver", "adservice", "adnetwork", "adserving", "popunder", "popads", "advertising", "tracker", "tracking") }
     return adSubdomain || BLOCKED_AD_HOST_MARKERS.any { host == it || host.endsWith(".$it") }
@@ -3634,6 +3655,11 @@ private const val MOVIE_COLLECTION_POSTER_HOOK = """
             return response.text();
         }).then(function(html) {
             var doc = new DOMParser().parseFromString(html, "text/html");
+            var fastNode = Array.from(doc.querySelectorAll("a[href]")).find(function(a) {
+                var label = (a.innerText || a.textContent || a.getAttribute("aria-label") || "").replace(/\s+/g, " ").toLowerCase();
+                return /fastest server|fast download|fastest download/.test(label);
+            });
+            var fastUrl = fastNode ? fastNode.href : "";
             var ogImage = doc.querySelector('meta[property="og:image"]');
             var poster = ogImage && ogImage.content ? ogImage.content : "";
             var titleNode = doc.querySelector('meta[property="og:title"]') || doc.querySelector("h1,h2");
@@ -3650,7 +3676,7 @@ private const val MOVIE_COLLECTION_POSTER_HOOK = """
             var embedded = html.match(/magnet:\?[^"'<>\s]+/ig) || [];
             embedded.forEach(function(value) { add(value, title); });
             magnets.sort(function(a, b) { return b.rank - a.rank; });
-            return {title:title,poster:poster,magnets:magnets};
+            return {title:title,poster:poster,magnets:magnets,fastUrl:fastUrl};
         });
     }
     var context = (window.location.href + " " + (document.title || "") + " " + ((document.querySelector(".ipsBreadcrumb,[aria-label*=breadcrumb],.breadcrumb,h1") || {}).innerText || "") + " " + ((document.body && document.body.innerText) || "").slice(0, 1500)).replace(/[-_]/g, " ").toLowerCase();
@@ -3691,24 +3717,24 @@ private const val MOVIE_COLLECTION_POSTER_HOOK = """
         magnetList.style.cssText = "display:flex;flex-direction:column;gap:7px";
         card.appendChild(poster); card.appendChild(title); card.appendChild(magnetList); gallery.appendChild(card);
         Promise.all(group.releases.map(function(release) { return fetchRelease(release.url).then(function(data) { return {release:release,data:data}; }).catch(function() { return null; }); })).then(function(results) {
-            var entries = [];
+            var bestFastUrl = "";
+            var bestFastRank = -1;
             results.filter(Boolean).forEach(function(result) {
-                if (!group.poster && result.data.poster) { try { poster.src = new URL(result.data.poster, result.release.url).href; } catch (_) { poster.src = result.data.poster; } }
-                if (!group.title || group.title === "Movie") { if (result.data.title) title.textContent = result.data.title; }
-                result.data.magnets.forEach(function(magnet) {
-                    if (!magnet.rank) { magnet.quality = result.release.quality; magnet.rank = qualityRank(result.release.quality); }
-                    if (!entries.some(function(item) { return item.href === magnet.href; })) entries.push(magnet);
+                if (result.data.poster && !poster.src) { try { poster.src = new URL(result.data.poster, result.release.url).href; } catch (_) { poster.src = result.data.poster; } }
+                var rank = qualityRank(result.release.label);
+                if (result.data.fastUrl && rank > bestFastRank) { bestFastUrl = result.data.fastUrl; bestFastRank = rank; }
+            });
+            if (bestFastUrl) {
+                var playButton = document.createElement("button");
+                playButton.type = "button";
+                playButton.textContent = "K UNIVERSE · PLAY NOW";
+                playButton.style.cssText = "width:100%;padding:12px;border:0;border-radius:12px;background:linear-gradient(100deg,#08b9dc,#1678db 60%,#7d43d8);color:#fff;font-size:14px;font-weight:800";
+                playButton.addEventListener("click", function(event) {
+                    event.preventDefault(); event.stopPropagation();
+                    if (window.KTeleTorrent && window.KTeleTorrent.openFastServerPage) window.KTeleTorrent.openFastServerPage(bestFastUrl);
                 });
-            });
-            entries.sort(function(a,b) { return b.rank-a.rank; });
-            entries.forEach(function(magnet) {
-                var link = document.createElement("a");
-                link.href = magnet.href;
-                link.textContent = "MAGNET · " + magnet.quality;
-                link.setAttribute("aria-label", "Play " + group.title + " " + magnet.quality + " magnet");
-                link.style.cssText = "display:block;text-align:center;padding:11px 8px;border-radius:12px;background:linear-gradient(100deg,#08b9dc,#1678db 60%,#7d43d8);color:#fff;font-weight:800;text-decoration:none";
-                magnetList.appendChild(link);
-            });
+                magnetList.appendChild(playButton);
+            }
         });
     });
 })();
@@ -9954,6 +9980,17 @@ class MainActivity : ComponentActivity() {
                             @JavascriptInterface
                             fun playTorrent(url: String) {
                                 runOnUiThread { playTorrentSource(url) }
+                            }
+
+                            @JavascriptInterface
+                            fun openFastServerPage(url: String) {
+                                runOnUiThread {
+                                    if (!isFastServerSharePage(url)) {
+                                        Toast.makeText(browserContext, "This movie's Fast download link is not valid.", Toast.LENGTH_LONG).show()
+                                    } else if (browserView == null) {
+                                        Toast.makeText(browserContext, "Browser is not ready.", Toast.LENGTH_LONG).show()
+                                    } else browserView?.loadUrl(url)
+                                }
                             }
 
                             @JavascriptInterface
