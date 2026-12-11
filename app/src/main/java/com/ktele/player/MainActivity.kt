@@ -5339,8 +5339,17 @@ class MainActivity : ComponentActivity() {
     }
 
 
-    @Composable
-    private fun PlayerScreen(item: VideoItem) {
+    private fun playbackQualityInfo(item: VideoItem): String {
+        val title = item.title
+        val parsedVideo = Regex("(?i)(2160p|4k|uhd|1440p|1080p|720p|480p|360p)").find(title)?.value
+        val video = item.videoQuality.ifBlank { parsedVideo?.let { if (it.equals("uhd", true)) "UHD/2160p" else it.lowercase() } ?: "Not listed" }
+        val parsedAudio = Regex("(?i)(Dolby\s*Atmos|DDP\s*5\.1|DD\+\s*5\.1|E-?AC-?3|DTS[- ]?HD(?:\s?MA)?|DTS|DD\s?5\.1|AC-?3|AAC(?:\s?2\.0)?|FLAC|7\.1|5\.1|2\.0)")
+            .findAll(title).map { it.value.trim() }.distinct().toList()
+        val audio = item.audioQualities.filter { it.isNotBlank() }.distinct().joinToString(" / ").ifBlank { parsedAudio.joinToString(" / ").ifBlank { "Not listed" } }
+        return "Video: $video   ·   Audio: $audio"
+    }
+
+    @Composable    private fun PlayerScreen(item: VideoItem) {
         val context = LocalContext.current
         LaunchedEffect(item.localPath, item.torrent, item.fileId) {
             val host = context as? Activity
@@ -5353,9 +5362,9 @@ class MainActivity : ComponentActivity() {
                 val torrent = item.torrent
                 if (torrent != null) {
                     val file = File(item.localPath ?: torrent.videoFile.absolutePath)
-                    TorrentVlcSession.open(torrent, file, item.size, item.title) { stopTorrent() }
+                    TorrentVlcSession.open(torrent, file, item.size, item.title, qualityInfo = playbackQualityInfo(item)) { stopTorrent() }
                 } else {
-                    TorrentVlcSession.openTelegram(item.fileId, item.size, item.title, item.localPath?.let { File(it) }) { request -> sendBlocking(request) }
+                    TorrentVlcSession.openTelegram(item.fileId, item.size, item.title, item.localPath?.let { File(it) }, qualityInfo = playbackQualityInfo(item)) { request -> sendBlocking(request) }
                 }
                 host.startActivity(Intent(host, TorrentVlcPlayerActivity::class.java))
                 playing = null
@@ -6858,6 +6867,16 @@ class MainActivity : ComponentActivity() {
                     iptvOpen = true
                 }) {
                     Text("IPTV")
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(ui.cardPadding)) {
+                    Text("About this app", style = MaterialTheme.typography.titleLarge)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text("Version ${BuildConfig.VERSION_NAME} · build ${BuildConfig.VERSION_CODE}", color = Color(0xFFB9C2D0))
                 }
             }
 
