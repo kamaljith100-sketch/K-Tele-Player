@@ -65,7 +65,7 @@ class TorrentVlcPlayerActivity : Activity() {
     }
 
     private fun updateTimingBadgeVisibility() {
-        val show = vlcStartedAtMs > 0L && controlsPanel?.visibility == View.VISIBLE
+        val show = seekPending || (vlcStartedAtMs > 0L && controlsPanel?.visibility == View.VISIBLE)
         timingBadge?.visibility = if (show) View.VISIBLE else View.GONE
     }
 
