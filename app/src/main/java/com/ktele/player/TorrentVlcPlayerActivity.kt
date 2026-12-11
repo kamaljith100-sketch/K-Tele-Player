@@ -75,8 +75,7 @@ class TorrentVlcPlayerActivity : Activity() {
             status.text = if (isRemoteTelegramStream) {
                 val firstDataAt = TorrentVlcSession.firstTelegramDataAtMs
                 val firstData = if (firstDataAt > 0L) "First data: " + elapsedLabel(firstDataAt - playerOpenedAtMs) else "Waiting for Telegram data: " + elapsedLabel(elapsed)
-                firstData + "
-Sent to VLC: " + dataSizeLabel(TorrentVlcSession.telegramBytesSentToVlc)
+                firstData + "\nSent to VLC: " + dataSizeLabel(TorrentVlcSession.telegramBytesSentToVlc)
             } else {
                 "Starting VLC: " + elapsedLabel(elapsed)
             }
