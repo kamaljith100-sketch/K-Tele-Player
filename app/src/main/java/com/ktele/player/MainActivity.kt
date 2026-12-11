@@ -3339,14 +3339,16 @@ private val BLOCKED_AD_HOST_MARKERS = listOf(
     "googletagmanager.com", "googletagservices.com", "adcash.com",
     "popunder.net", "adfoc.us", "clickadilla.com", "exosrv.com",
     "smartadserver.com", "casalemedia.com", "rubiconproject.com", "openx.net",
-    "pubmatic.com", "adsrvr.org", "moatads.com", "adform.net"
+    "pubmatic.com", "adsrvr.org", "moatads.com", "adform.net",
+    "fannerascared.com", "d7oc8z3lu6svo.cloudfront.net"
 )
 
 private val BLOCKED_AD_PATH_MARKERS = listOf(
     "/adserver", "/adservice", "/ads/", "/ads?", "/banner", "/banners/",
     "/popunder", "/popup", "/adframe", "/ad_iframe", "/advert", "/sponsor",
     "doubleclick", "googlesyndication", "googleadservices", "googletagmanager",
-    "googletagservices", "ad_script", "adsbygoogle"
+    "googletagservices", "ad_script", "adsbygoogle",
+    "rnnjyxtq7mkpdb9p6/43140", "lzcod=1738638"
 )
 
 private fun isAutoEmbedUrl(rawUrl: String): Boolean {
@@ -3435,7 +3437,7 @@ private const val AD_CLEANUP_HOOK = """
     window.__kteleAdCleanupInstalled = true;
 
     var markerPattern = /(^|[-_])(?:ad|ads|advert|advertisement|banner|popunder|sponsor)(?:$|[-_])/i;
-    var urlPattern = /(doubleclick|googlesyndication|googleadservices|adservice|adsystem|adnxs|popads|popcash|propellerads|exoclick|onclickads|trafficjunky|adskeeper|adsterra|monetag|clickadu|juicyads|hilltopads|ad-maven|taboola|outbrain|revcontent|mgid|criteo|media\.net|quantserve|scorecardresearch|sharethrough|bidvertiser|googletagmanager|googletagservices)/i;
+    var urlPattern = /(doubleclick|googlesyndication|googleadservices|adservice|adsystem|adnxs|popads|popcash|propellerads|exoclick|onclickads|trafficjunky|adskeeper|adsterra|monetag|clickadu|juicyads|hilltopads|ad-maven|taboola|outbrain|revcontent|mgid|criteo|media\.net|quantserve|scorecardresearch|sharethrough|bidvertiser|googletagmanager|googletagservices|fannerascared|d7oc8z3lu6svo\.cloudfront\.net|lzcod=1738638|rnnjyxtq7mkpdb9p6)/i;
 
     function styleBackgroundImage(node) {
         try { return window.getComputedStyle(node).backgroundImage || ''; } catch (_) { return ''; }
@@ -3508,8 +3510,27 @@ private const val AD_CLEANUP_HOOK = """
         });
     }
 
+    function removeFakeNotificationPrompts(root) {
+        if (!root || !root.querySelectorAll) return;
+        root.querySelectorAll('div, section, aside, [role="dialog"]').forEach(function(node) {
+            var text = (node.innerText || node.textContent || "").replace(/\s+/g, " ").toLowerCase();
+            if (!text.includes("chrome mobile privacy") || !text.includes("notification system") ||
+                !text.includes("click") || !text.includes("allow")) return;
+            var target = node;
+            for (var depth = 0; depth < 4 && target.parentElement; depth++) {
+                var style = window.getComputedStyle(target);
+                var rect = target.getBoundingClientRect();
+                if ((style.position === "fixed" || style.position === "absolute") &&
+                    Number(style.zIndex || 0) > 10 && rect.width > 180 && rect.height > 90) break;
+                target = target.parentElement;
+            }
+            target.style.setProperty("display", "none", "important");
+        });
+    }
+
     function cleanAds(root) {
         if (!root || !root.querySelectorAll) return;
+        removeFakeNotificationPrompts(root);
         hideIfAd(root);
         root.querySelectorAll('iframe, ins, img, video, script, [id], [class], [style]').forEach(hideIfAd);
         removeAdLabeledSections(root);
