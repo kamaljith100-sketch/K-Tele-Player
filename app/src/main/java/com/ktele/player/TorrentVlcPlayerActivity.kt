@@ -56,6 +56,7 @@ class TorrentVlcPlayerActivity : Activity() {
     private var seekBytesAtStart = 0L
     private var seekPending = false
     private var isRemoteTelegramStream = false
+    private var telegramRetryAttempts = 0
 
     private fun nowMs(): Long = System.nanoTime() / 1_000_000L
 
@@ -236,6 +237,8 @@ class TorrentVlcPlayerActivity : Activity() {
                 ui.post {
                     if (player !== mp) return@post
                     if (vlcStartedAtMs == 0L) vlcStartedAtMs = nowMs()
+                    telegramRetryAttempts = 0
+                    statusView?.setOnClickListener(null)
                     val firstDataAt = TorrentVlcSession.firstTelegramDataAtMs
                     if (seekPending) {
                         updateSeekTimingBadge()
@@ -283,9 +286,17 @@ class TorrentVlcPlayerActivity : Activity() {
                 ui.post {
                     if (player !== mp) return@post
                     ui.removeCallbacks(loadingTicker)
-                    statusView?.apply {
-                        text = "VLC could not start this stream. Check the Telegram file and connection, then reopen it."
-                        visibility = View.VISIBLE
+                    val status = statusView ?: return@post
+                    if (isRemoteTelegramStream && telegramRetryAttempts < 1) {
+                        telegramRetryAttempts++
+                        status.text = "Telegram stream failed to start. Retrying…"
+                        status.visibility = View.VISIBLE
+                        ui.postDelayed({ if (player === mp) retryTelegramStream(url) }, 800L)
+                    } else {
+                        status.text = "VLC could not start this Telegram stream. Tap here to retry."
+                        status.visibility = View.VISIBLE
+                        status.isClickable = true
+                        status.setOnClickListener { telegramRetryAttempts = 0; retryTelegramStream(url) }
                     }
                 }
             }
@@ -294,6 +305,17 @@ class TorrentVlcPlayerActivity : Activity() {
         mp.media = media
         media.release()
         mp.play()
+    }
+
+    private fun retryTelegramStream(url: String) {
+        playerOpenedAtMs = nowMs()
+        vlcStartedAtMs = 0L
+        statusView?.apply { text = "Retrying Telegram stream…"; visibility = View.VISIBLE; isClickable = false; setOnClickListener(null) }
+        runCatching {
+            createVideoPlayer(url)
+            ui.removeCallbacks(loadingTicker)
+            ui.postDelayed(loadingTicker, 100L)
+        }.onFailure { error -> statusView?.apply { text = "Retry failed: " + (error.message ?: error.javaClass.simpleName); visibility = View.VISIBLE } }
     }
 
     private fun changeSubtitleColor(name: String) {
