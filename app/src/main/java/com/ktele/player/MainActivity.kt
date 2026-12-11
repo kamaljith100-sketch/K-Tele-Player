@@ -3380,6 +3380,11 @@ private fun isMalluMvPage(rawUrl: String): Boolean {
     return host == "mallumv.study" || host.endsWith(".mallumv.study")
 }
 
+private fun isGdflixPage(rawUrl: String): Boolean {
+    val host = runCatching { Uri.parse(rawUrl).host?.lowercase().orEmpty() }.getOrDefault("")
+    return host == "new10.gdflix.io" || host == "new11.gdflix.io"
+}
+
 private fun hasBlockedAdPath(rawUrl: String): Boolean = BLOCKED_AD_PATH_MARKERS.any { rawUrl.lowercase().contains(it) }
 
 private fun isBlockedAdNavigation(rawUrl: String, userSelectedMainFrameLink: Boolean): Boolean {
@@ -3569,6 +3574,82 @@ private const val POPUP_BLOCKER_HOOK = """
         var link = event.target.closest && event.target.closest("a[target=\"_blank\"]");
         if (link) link.removeAttribute("target");
     }, true);
+})();
+"""
+
+private const val MALLUMV_MOVIE_LIST_PLAY_HOOK = """
+(function() {
+    if (window.__kteleMalluMvMovieListPlayInstalled) return;
+    window.__kteleMalluMvMovieListPlayInstalled = true;
+    function makeButton(anchor, card) {
+        if (!anchor || anchor.getAttribute("data-k-universe-drive-play") === "1") return;
+        anchor.setAttribute("data-k-universe-drive-play", "1");
+        var title = (card.innerText || card.textContent || "Movie").replace(/\s+/g, " ").replace(/\bDownload\b/ig, "").replace(/^\s*[»›-]\s*/, "").trim();
+        var button = document.createElement("button");
+        button.type = "button";
+        button.style.cssText = "display:flex;align-items:center;justify-content:center;gap:9px;width:100%;min-height:48px;margin:8px 0 14px;padding:9px 14px;border:1px solid rgba(81,220,255,.6);border-radius:14px;background:linear-gradient(100deg,#08b9dc,#1678db 60%,#7d43d8);color:#fff;font-weight:800;font-size:14px;cursor:pointer";
+        var logo = document.createElement("img");
+        logo.alt = "K Universe";
+        logo.style.cssText = "width:28px;height:28px;object-fit:contain;border-radius:6px;background:#fff;padding:2px";
+        try { logo.src = window.KTeleBrowserUi.getKUniverseLogoDataUrl(); } catch (error) {}
+        var label = document.createElement("span");
+        label.textContent = "K UNIVERSE · PLAY";
+        button.appendChild(logo); button.appendChild(label);
+        button.addEventListener("click", function(event) {
+            event.preventDefault(); event.stopPropagation();
+            var bridge = window.KTeleTorrent;
+            if (bridge && typeof bridge.startMalluMvPlay === "function") bridge.startMalluMvPlay(anchor.href, title);
+        });
+        card.insertAdjacentElement("afterend", button);
+    }
+    function scan() {
+        document.querySelectorAll('a[href*="/movie/"]').forEach(function(anchor) {
+            if (anchor.getAttribute("data-k-universe-drive-play") === "1") return;
+            var card = anchor.closest("p.home, article, li, .movie-card, .movie-item") || anchor.parentElement;
+            if (card) makeButton(anchor, card);
+        });
+    }
+    scan();
+    if (window.MutationObserver && document.body) new MutationObserver(scan).observe(document.body, {childList:true,subtree:true});
+})();
+"""
+
+private const val MALLUMV_FIND_RELEASE_HOOK = """
+(function() {
+    var bridge = window.KTeleTorrent;
+    var release = document.querySelector('a.mv-download-link[href*="/internal/"], a[href*="/internal/"]');
+    if (release && bridge && bridge.navigateMalluMvPlay) bridge.navigateMalluMvPlay(release.href);
+    else if (bridge && bridge.finishMalluMvPlay) bridge.finishMalluMvPlay("No release link was found for this movie.");
+})();
+"""
+
+private const val MALLUMV_FIND_DRIVE_HOOK = """
+(function() {
+    var bridge = window.KTeleTorrent;
+    var direct = Array.from(document.querySelectorAll('a[href]')).find(function(a) {
+        return /drive\.usercontent\.google\.com\/download|drive\.google\.com\/uc/i.test(a.href);
+    });
+    if (direct && bridge && bridge.playDirectMedia) { bridge.playDirectMedia(direct.href); return; }
+    var drive = document.querySelector('a.download-button.download-drive[href], a[href*="gdflix.io/file/"]');
+    if (drive && bridge && bridge.openMalluMvDriveServer) bridge.openMalluMvDriveServer(drive.href);
+    else if (bridge && bridge.finishMalluMvPlay) bridge.finishMalluMvPlay("No Direct Drive server link was found for this movie.");
+})();
+"""
+
+private const val GDFLIX_DIRECT_PLAY_HOOK = """
+(function() {
+    var bridge = window.KTeleTorrent;
+    var link = document.querySelector('a[download][href]');
+    if (!link || !bridge || !bridge.playDirectMedia) {
+        if (bridge && bridge.finishMalluMvPlay) bridge.finishMalluMvPlay("Direct Drive video link is unavailable.");
+        return;
+    }
+    var url = link.href;
+    if (!/\.(mkv|mp4|m4v|webm|mov|avi|ts)(?:$|[?#])/i.test(url)) {
+        if (bridge.finishMalluMvPlay) bridge.finishMalluMvPlay("Direct Drive did not provide a playable video file.");
+        return;
+    }
+    bridge.playDirectMedia(url);
 })();
 """
 
