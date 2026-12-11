@@ -98,7 +98,11 @@ class TorrentVlcPlayerActivity : Activity() {
             val userAgent = TorrentVlcSession.directUserAgent
             if (referer.isNotBlank()) addOption(":http-referrer=${referer}")
             if (userAgent.isNotBlank()) addOption(":http-user-agent=${userAgent}")
-            if (url.startsWith("http://", true) || url.startsWith("https://", true)) addOption(":network-caching=5000")
+            if (url.startsWith("http://", true) || url.startsWith("https://", true)) {
+                val telegramStream = TorrentVlcSession.telegramFileId != null &&
+                    url.startsWith("http://127.0.0.1:", ignoreCase = true)
+                addOption(if (telegramStream) ":network-caching=1800" else ":network-caching=5000")
+            }
         }
 
     private fun applyVideoAspect(mp: MediaPlayer) {
