@@ -47,6 +47,7 @@ class TorrentVlcPlayerActivity : Activity() {
     private var streamUrl: String? = null
     private var qualityInfoBadge: TextView? = null
     private var timingBadge: TextView? = null
+    private var controlsPanel: View? = null
     private var playerOpenedAtMs = 0L
     private var vlcStartedAtMs = 0L
     private var isRemoteTelegramStream = false
@@ -56,6 +57,16 @@ class TorrentVlcPlayerActivity : Activity() {
     private fun elapsedLabel(ms: Long): String {
         val tenths = ms.coerceAtLeast(0L) / 100L
         return (tenths / 10L).toString() + "." + (tenths % 10L).toString() + "s"
+    }
+
+    private fun updateTimingBadgeVisibility() {
+        val show = vlcStartedAtMs > 0L && controlsPanel?.visibility == View.VISIBLE
+        timingBadge?.visibility = if (show) View.VISIBLE else View.GONE
+    }
+
+    private fun setControlsVisible(visible: Boolean) {
+        controlsPanel?.visibility = if (visible) View.VISIBLE else View.GONE
+        updateTimingBadgeVisibility()
     }
 
     private fun dataSizeLabel(bytes: Long): String {
@@ -191,7 +202,7 @@ class TorrentVlcPlayerActivity : Activity() {
                     } else {
                         "VLC start: " + elapsedLabel(vlcStartedAtMs - playerOpenedAtMs)
                     }
-                    timingBadge?.visibility = View.VISIBLE
+                    updateTimingBadgeVisibility()
                     ui.removeCallbacks(loadingTicker)
                     statusView?.visibility = View.GONE
                     qualityInfoBadge?.takeIf { it.visibility == View.VISIBLE }?.let { badge ->
@@ -365,6 +376,7 @@ class TorrentVlcPlayerActivity : Activity() {
             addView(center, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
             addView(bottom, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
         }
+        controlsPanel = controls
         val qualityBadge = TextView(this).apply {
             text = TorrentVlcSession.qualityInfo
             setTextColor(Color.WHITE)
@@ -419,7 +431,7 @@ class TorrentVlcPlayerActivity : Activity() {
         var controlsLocked = false
         fun toggleControls() {
             if (!controlsLocked) {
-                controls.visibility = if (controls.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+                setControlsVisible(controls.visibility != View.VISIBLE)
             }
         }
         val audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
@@ -483,7 +495,7 @@ class TorrentVlcPlayerActivity : Activity() {
         unlock.setOnClickListener {
             controlsLocked = false
             unlock.visibility = View.GONE
-            controls.visibility = View.VISIBLE
+            setControlsVisible(true)
         }
 
         try {
@@ -524,7 +536,7 @@ class TorrentVlcPlayerActivity : Activity() {
             ui.postDelayed(loadingTicker, 100L)
                 val hideControls = object : Runnable {
                     override fun run() {
-                        if (player?.isPlaying == true && !dragging) controls.visibility = View.GONE
+                        if (player?.isPlaying == true && !dragging) setControlsVisible(false)
                     }
                 }
                 fun scheduleControlsHide() {
@@ -542,13 +554,13 @@ class TorrentVlcPlayerActivity : Activity() {
                 }
                 bLock.setOnClickListener {
                     controlsLocked = true
-                    controls.visibility = View.GONE
+                    setControlsVisible(false)
                     unlock.visibility = View.VISIBLE
                 }
                 bPlay.setOnClickListener {
                     player?.let { if (it.isPlaying) it.pause() else it.play() }
                     updatePlayButton()
-                    controls.visibility = View.VISIBLE
+                    setControlsVisible(true)
                     scheduleControlsHide()
                 }
                 fun seekBy(deltaMs: Long) {
@@ -557,7 +569,7 @@ class TorrentVlcPlayerActivity : Activity() {
                     if (length <= 0L) return
                     time.text = "Seeking…"
                     mp.time = (mp.time + deltaMs).coerceIn(0L, length)
-                    controls.visibility = View.VISIBLE
+                    setControlsVisible(true)
                     scheduleControlsHide()
                 }
                 bBack10.setOnClickListener { seekBy(-10_000L) }
