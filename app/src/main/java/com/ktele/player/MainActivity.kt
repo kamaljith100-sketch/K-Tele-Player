@@ -2214,8 +2214,8 @@ private const val TORRENT_PREPARE_BYTES = 4L * 1024L * 1024L
 
 // Use a small first range for quick startup, then larger ranges for throughput.
 private const val TELEGRAM_STREAM_INITIAL_CHUNK_BYTES = 256L * 1024L
-private const val TELEGRAM_STREAM_CHUNK_BYTES = 4L * 1024L * 1024L
-private const val TELEGRAM_STREAM_READ_BYTES = 1024L * 1024L
+private const val TELEGRAM_STREAM_CHUNK_BYTES = 1L * 1024L * 1024L
+private const val TELEGRAM_STREAM_READ_BYTES = 512L * 1024L
 
 
 class TdFileDataSource(
@@ -2335,6 +2335,7 @@ class TdFileDataSource(
                 System.arraycopy(data, 0, buffer, offset, data.size)
                 position += data.size
                 bytesTransferred(data.size)
+                TorrentVlcSession.noteTelegramData(fileId, data.size)
                 val prefetchThreshold = windowStart + (windowEnd - windowStart) * 2L / 3L
                 if (windowEnd < fileSize && position >= prefetchThreshold) {
                     val nextStart = windowEnd
@@ -4270,6 +4271,8 @@ class MainActivity : ComponentActivity() {
     private var magicMoviesBotBusy by mutableStateOf(false)
     private var magicMoviesBotError by mutableStateOf("")
     private var magicMoviesBotActions by mutableStateOf(listOf<TelegramBotAction>())
+    private val starmaxBotMessageLabels = linkedMapOf<Long, String>()
+    private val magicMoviesBotMessageLabels = linkedMapOf<Long, String>()
     private var temporaryChannelStatus by mutableStateOf("")
     private val pendingTemporaryChannelIds = mutableSetOf<Long>()
     private val temporaryLeaveTasks = mutableMapOf<Long, Runnable>()
@@ -4754,6 +4757,12 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        } else if (obj is TdApi.UpdateMessageContent) {
+            if (obj.chatId == starmaxBotChatId || obj.chatId == magicMoviesBotChatId) refreshTelegramBotMessage(obj.chatId, obj.messageId)
+        } else if (obj is TdApi.UpdateMessageEdited) {
+            if (obj.chatId == starmaxBotChatId || obj.chatId == magicMoviesBotChatId) refreshTelegramBotMessage(obj.chatId, obj.messageId)
+        } else if (obj is TdApi.UpdateMessageReplyMarkup) {
+            if (obj.chatId == starmaxBotChatId || obj.chatId == magicMoviesBotChatId) refreshTelegramBotMessage(obj.chatId, obj.messageId)
         } else if (obj is TdApi.UpdateNewMessage) {
             val incoming = obj.message
             val sender = incoming.senderId
@@ -4769,14 +4778,14 @@ class MainActivity : ComponentActivity() {
                 val actions = extractTelegramBotActions(incoming)
                 if (incoming.chatId == starmaxBotChatId) {
                     runOnUiThread {
-                        if (replyText.isNotBlank()) starmaxBotMessages = (starmaxBotMessages + "Bot: " + replyText).takeLast(80)
+                        if (replyText.isNotBlank()) upsertBotMessageText(incoming.id, replyText, false)
                         if (video != null) starmaxBotVideos = (starmaxBotVideos + video).distinctBy { it.messageId }.takeLast(60)
                         if (actions.isNotEmpty()) starmaxBotActions = mergeBotActions(starmaxBotActions, actions, isMagicMovies = false)
                         starmaxBotBusy = false
                     }
                 } else {
                     runOnUiThread {
-                        if (replyText.isNotBlank()) magicMoviesBotMessages = (magicMoviesBotMessages + "Bot: " + replyText).takeLast(80)
+                        if (replyText.isNotBlank()) upsertBotMessageText(incoming.id, replyText, true)
                         if (video != null) magicMoviesBotVideos = (magicMoviesBotVideos + video).distinctBy { it.messageId }.takeLast(60)
                         if (actions.isNotEmpty()) magicMoviesBotActions = mergeBotActions(magicMoviesBotActions, actions, isMagicMovies = true)
                         magicMoviesBotBusy = false
@@ -4786,17 +4795,65 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun upsertBotMessageText(messageId: Long, text: String, isMagicMovies: Boolean) {
+        if (text.isBlank()) return
+        val labels = if (isMagicMovies) magicMoviesBotMessageLabels else starmaxBotMessageLabels
+        val messages = if (isMagicMovies) magicMoviesBotMessages else starmaxBotMessages
+        val previous = labels[messageId]
+        val replacement = "Bot: " + text
+        val updated = messages.toMutableList()
+        if (previous != null) {
+            val index = updated.indexOfLast { it == previous }
+            if (index >= 0) updated[index] = replacement else updated.add(replacement)
+        } else {
+            updated.add(replacement)
+        }
+        labels[messageId] = replacement
+        if (isMagicMovies) magicMoviesBotMessages = updated.takeLast(80) else starmaxBotMessages = updated.takeLast(80)
+    }
+
+    private fun refreshTelegramBotMessage(chatId: Long, messageId: Long) {
+        if (chatId != starmaxBotChatId && chatId != magicMoviesBotChatId) return
+        val activeClient = client ?: return
+        activeClient.send(TdApi.GetMessage(chatId, messageId), Client.ResultHandler { result ->
+            val message = result as? TdApi.Message ?: return@ResultHandler
+            val isMagicMovies = chatId == magicMoviesBotChatId
+            val replyText = when (val content = message.content) {
+                is TdApi.MessageText -> content.text.text
+                is TdApi.MessageVideo -> content.caption.text.ifBlank { content.video.fileName.orEmpty() }
+                is TdApi.MessageDocument -> content.caption.text.ifBlank { content.document.fileName.orEmpty() }
+                else -> ""
+            }
+            val video = toItem(message)
+            val actions = extractTelegramBotActions(message)
+            runOnUiThread {
+                if (replyText.isNotBlank()) upsertBotMessageText(message.id, replyText, isMagicMovies)
+                if (isMagicMovies) {
+                    if (video != null) magicMoviesBotVideos = (magicMoviesBotVideos + video).distinctBy { it.messageId }.takeLast(60)
+                    magicMoviesBotActions = mergeBotActions(magicMoviesBotActions, actions, true, chatId to messageId)
+                    magicMoviesBotBusy = false
+                } else {
+                    if (video != null) starmaxBotVideos = (starmaxBotVideos + video).distinctBy { it.messageId }.takeLast(60)
+                    starmaxBotActions = mergeBotActions(starmaxBotActions, actions, false, chatId to messageId)
+                    starmaxBotBusy = false
+                }
+            }
+        })
+    }
+
     private fun isUpdatesChannelRequestAction(action: TelegramBotAction): Boolean =
         action.title.contains("request to my updates channel", ignoreCase = true)
 
     private fun mergeBotActions(
         current: List<TelegramBotAction>,
         incoming: List<TelegramBotAction>,
-        isMagicMovies: Boolean
+        isMagicMovies: Boolean,
+        replaceMessageKey: Pair<Long, Long>? = null
     ): List<TelegramBotAction> {
         val latestRequest = incoming.lastOrNull { isUpdatesChannelRequestAction(it) }
         val regularActions = incoming.filterNot { isUpdatesChannelRequestAction(it) }
-        var merged = (current + regularActions)
+        val replacedKeys = incoming.map { it.chatId to it.messageId }.toSet() + listOfNotNull(replaceMessageKey)
+        var merged = (current.filterNot { (it.chatId to it.messageId) in replacedKeys } + regularActions)
             .distinctBy { "${it.chatId}:${it.messageId}:${it.title}" }
             .takeLast(120)
         if (latestRequest != null) {
@@ -4964,6 +5021,8 @@ class MainActivity : ComponentActivity() {
                     if (result is TdApi.Error) {
                         Toast.makeText(this, "Could not open Telegram join request: " + result.message, Toast.LENGTH_LONG).show()
                     } else if (result is TdApi.CallbackQueryAnswer) {
+                        refreshTelegramBotMessage(action.chatId, action.messageId)
+                        android.os.Handler(mainLooper).postDelayed({ refreshTelegramBotMessage(action.chatId, action.messageId) }, 500L)
                         val joinUrl = result.url.orEmpty()
                         if (joinUrl.isNotBlank() && !openOfficialTelegramLink(joinUrl, autoLeaveAfterJoin = autoLeaveAfterJoin)) {
                             Toast.makeText(this, "Telegram returned a link that cannot be opened as an official invite.", Toast.LENGTH_LONG).show()
@@ -8659,6 +8718,7 @@ class MainActivity : ComponentActivity() {
                     val query = starmaxBotSearchQuery.trim()
                     if (query.isNotEmpty()) {
                         starmaxBotMessages = emptyList()
+                        starmaxBotMessageLabels.clear()
                         starmaxBotVideos = emptyList()
                         starmaxBotActions = emptyList()
                         starmaxBotSearchQuery = ""
@@ -8722,6 +8782,7 @@ class MainActivity : ComponentActivity() {
                 val query = magicMoviesBotSearchQuery.trim()
                 if (query.isNotEmpty()) {
                     magicMoviesBotMessages = emptyList()
+                    magicMoviesBotMessageLabels.clear()
                     magicMoviesBotVideos = emptyList()
                     magicMoviesBotActions = emptyList()
                     magicMoviesBotSearchQuery = ""
