@@ -5351,6 +5351,12 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun PlayerScreen(item: VideoItem) {
+        // Telegram files use the direct TDLib-backed Media3 source. Keep the local VLC bridge for torrents only.
+        if (item.torrent == null) {
+            ExoPlayerScreen(item)
+            return
+        }
+
         val context = LocalContext.current
         LaunchedEffect(item.localPath, item.torrent, item.fileId) {
             val host = context as? Activity
