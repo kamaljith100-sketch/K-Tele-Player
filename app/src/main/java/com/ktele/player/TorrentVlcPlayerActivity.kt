@@ -46,6 +46,43 @@ class TorrentVlcPlayerActivity : Activity() {
     private var passthrough = false
     private var streamUrl: String? = null
     private var qualityInfoBadge: TextView? = null
+    private var timingBadge: TextView? = null
+    private var playerOpenedAtMs = 0L
+    private var vlcStartedAtMs = 0L
+    private var isRemoteTelegramStream = false
+
+    private fun nowMs(): Long = System.nanoTime() / 1_000_000L
+
+    private fun elapsedLabel(ms: Long): String {
+        val tenths = ms.coerceAtLeast(0L) / 100L
+        return (tenths / 10L).toString() + "." + (tenths % 10L).toString() + "s"
+    }
+
+    private fun dataSizeLabel(bytes: Long): String {
+        val mb = 1024L * 1024L
+        return if (bytes >= mb) {
+            (bytes / mb).toString() + "." + ((bytes % mb) * 10L / mb).toString() + " MB"
+        } else {
+            (bytes / 1024L).toString() + " KB"
+        }
+    }
+
+    private val loadingTicker = object : Runnable {
+        override fun run() {
+            val status = statusView ?: return
+            if (status.visibility != View.VISIBLE) return
+            val elapsed = nowMs() - playerOpenedAtMs
+            status.text = if (isRemoteTelegramStream) {
+                val firstDataAt = TorrentVlcSession.firstTelegramDataAtMs
+                val firstData = if (firstDataAt > 0L) "First data: " + elapsedLabel(firstDataAt - playerOpenedAtMs) else "Waiting for Telegram data: " + elapsedLabel(elapsed)
+                firstData + "
+Sent to VLC: " + dataSizeLabel(TorrentVlcSession.telegramBytesSentToVlc)
+            } else {
+                "Starting VLC: " + elapsedLabel(elapsed)
+            }
+            ui.postDelayed(this, 500L)
+        }
+    }
     private var statusView: TextView? = null
     private var videoLayout: VLCVideoLayout? = null
     private var selectedSubtitleTrack = -1
@@ -101,7 +138,7 @@ class TorrentVlcPlayerActivity : Activity() {
             if (url.startsWith("http://", true) || url.startsWith("https://", true)) {
                 val telegramStream = TorrentVlcSession.telegramFileId != null &&
                     url.startsWith("http://127.0.0.1:", ignoreCase = true)
-                addOption(if (telegramStream) ":network-caching=1800" else ":network-caching=5000")
+                addOption(if (telegramStream) ":network-caching=700" else ":network-caching=5000")
             }
         }
 
@@ -132,8 +169,8 @@ class TorrentVlcPlayerActivity : Activity() {
         runCatching { libVlc?.release() }
 
         val vlc = LibVLC(this, arrayListOf(
-            "--network-caching=5000",
-            "--file-caching=2000",
+            "--network-caching=1000",
+            "--file-caching=1000",
             "--avcodec-hw=any",
             "--freetype-color=${subtitleColorValues[subtitleColorName] ?: "16777215"}",
             "--freetype-outline-color=0",
@@ -147,6 +184,16 @@ class TorrentVlcPlayerActivity : Activity() {
             if (event.type == MediaPlayer.Event.Playing) {
                 ui.post {
                     if (player !== mp) return@post
+                    if (vlcStartedAtMs == 0L) vlcStartedAtMs = nowMs()
+                    val firstDataAt = TorrentVlcSession.firstTelegramDataAtMs
+                    timingBadge?.text = if (isRemoteTelegramStream) {
+                        val dataLabel = if (firstDataAt > 0L) "First data: " + elapsedLabel(firstDataAt - playerOpenedAtMs) else "First data: n/a"
+                        dataLabel + "  ·  VLC start: " + elapsedLabel(vlcStartedAtMs - playerOpenedAtMs)
+                    } else {
+                        "VLC start: " + elapsedLabel(vlcStartedAtMs - playerOpenedAtMs)
+                    }
+                    timingBadge?.visibility = View.VISIBLE
+                    ui.removeCallbacks(loadingTicker)
                     statusView?.visibility = View.GONE
                     qualityInfoBadge?.takeIf { it.visibility == View.VISIBLE }?.let { badge ->
                         badge.animate().cancel()
@@ -166,6 +213,7 @@ class TorrentVlcPlayerActivity : Activity() {
             } else if (event.type == MediaPlayer.Event.EncounteredError) {
                 ui.post {
                     if (player !== mp) return@post
+                    ui.removeCallbacks(loadingTicker)
                     statusView?.apply {
                         text = "VLC could not start this stream. Check the Telegram file and connection, then reopen it."
                         visibility = View.VISIBLE
@@ -216,6 +264,7 @@ class TorrentVlcPlayerActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        playerOpenedAtMs = TorrentVlcSession.playbackRequestedAtMs.takeIf { it > 0L } ?: nowMs()
         subtitleColorName = getSharedPreferences("player_settings", MODE_PRIVATE)
             .getString("subtitle_color", "White")
             ?.takeIf { it in subtitleColorValues }
@@ -332,12 +381,31 @@ class TorrentVlcPlayerActivity : Activity() {
             visibility = if (text.toString().isBlank()) View.GONE else View.VISIBLE
         }
         qualityInfoBadge = qualityBadge
+        val timing = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            gravity = Gravity.CENTER
+            maxLines = 2
+            setPadding(dp(12), dp(7), dp(12), dp(7))
+            background = GradientDrawable().apply {
+                setColor(0xCC202124.toInt())
+                cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), 0x66888888)
+            }
+            visibility = View.GONE
+        }
+        timingBadge = timing
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             addView(video, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addView(controls, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addView(qualityBadge, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
                 topMargin = dp(64)
+                marginStart = dp(12)
+                marginEnd = dp(12)
+            })
+            addView(timing, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+                topMargin = dp(112)
                 marginStart = dp(12)
                 marginEnd = dp(12)
             })
@@ -438,6 +506,7 @@ class TorrentVlcPlayerActivity : Activity() {
                 }
                 localTelegramFile?.isFile == true -> Uri.fromFile(localTelegramFile).toString()
                 telegramFileId != null && telegramFetch != null && currentSize > 0L -> {
+                    isRemoteTelegramStream = true
                     val server = TelegramVlcStreamServer(telegramFetch, telegramFileId, currentSize)
                     server.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
                     streamServer = server
@@ -453,6 +522,7 @@ class TorrentVlcPlayerActivity : Activity() {
             status.visibility = View.VISIBLE
             streamUrl = url
             createVideoPlayer(url)
+            ui.postDelayed(loadingTicker, 100L)
                 val hideControls = object : Runnable {
                     override fun run() {
                         if (player?.isPlaying == true && !dragging) controls.visibility = View.GONE
@@ -570,6 +640,9 @@ class TorrentVlcPlayerActivity : Activity() {
 }
 
 internal object TorrentVlcSession {
+    @Volatile var playbackRequestedAtMs: Long = 0L
+    @Volatile var firstTelegramDataAtMs: Long = 0L
+    @Volatile var telegramBytesSentToVlc: Long = 0L
     @Volatile var torrent: Torrent? = null
     @Volatile var videoFile: File? = null
     @Volatile var localFile: File? = null
@@ -611,7 +684,17 @@ internal object TorrentVlcSession {
         telegramFetch = fetch
     }
 
+    @Synchronized
+    fun noteTelegramData(fileId: Int, byteCount: Int) {
+        if (telegramFileId != fileId || byteCount <= 0) return
+        if (firstTelegramDataAtMs == 0L) firstTelegramDataAtMs = System.nanoTime() / 1_000_000L
+        telegramBytesSentToVlc += byteCount.toLong()
+    }
+
     private fun clearFields() {
+        playbackRequestedAtMs = System.nanoTime() / 1_000_000L
+        firstTelegramDataAtMs = 0L
+        telegramBytesSentToVlc = 0L
         torrent = null
         videoFile = null
         localFile = null
