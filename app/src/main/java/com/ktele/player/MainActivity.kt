@@ -4270,6 +4270,9 @@ class MainActivity : ComponentActivity() {
     private var magicMoviesBotBusy by mutableStateOf(false)
     private var magicMoviesBotError by mutableStateOf("")
     private var magicMoviesBotActions by mutableStateOf(listOf<TelegramBotAction>())
+    private var temporaryChannelStatus by mutableStateOf("")
+    private val pendingTemporaryChannelIds = mutableSetOf<Long>()
+    private val temporaryLeaveTasks = mutableMapOf<Long, Runnable>()
     private data class TelegramBotAction(
         val title: String,
         val chatId: Long,
@@ -4735,6 +4738,22 @@ class MainActivity : ComponentActivity() {
     private fun handleUpdate(obj: TdApi.Object) {
         if (obj is TdApi.UpdateAuthorizationState) {
             onAuthState(obj.authorizationState)
+        } else if (obj is TdApi.UpdateChatMember) {
+            val membership = obj
+            runOnUiThread {
+                if (membership.chatId in pendingTemporaryChannelIds) {
+                    val sender = membership.newChatMember.memberId as? TdApi.MessageSenderUser
+                    val status = membership.newChatMember.status
+                    val isMember = status is TdApi.ChatMemberStatusMember ||
+                        status is TdApi.ChatMemberStatusAdministrator ||
+                        status is TdApi.ChatMemberStatusCreator ||
+                        (status is TdApi.ChatMemberStatusRestricted && status.isMember)
+                    if (sender?.userId == myUserId && isMember) {
+                        val title = "updates channel"
+                        scheduleTemporaryChannelLeave(membership.chatId, title)
+                    }
+                }
+            }
         } else if (obj is TdApi.UpdateNewMessage) {
             val incoming = obj.message
             val sender = incoming.senderId
@@ -4814,7 +4833,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun openOfficialTelegramLink(rawUrl: String): Boolean {
+    private fun openOfficialTelegramLink(rawUrl: String, autoLeaveAfterJoin: Boolean = false): Boolean {
         val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return false
         val scheme = uri.scheme?.lowercase()
         val host = uri.host?.lowercase()
@@ -4822,14 +4841,112 @@ class MainActivity : ComponentActivity() {
             (scheme == "https" && host in setOf("t.me", "telegram.me")) ||
                 (scheme == "tg" && host in setOf("join", "resolve"))
         if (!officialLink) return false
-        return runCatching {
-            startActivity(Intent(Intent.ACTION_VIEW, uri))
-        }.isSuccess
+        val activeClient = client
+        if (activeClient == null) {
+            Toast.makeText(this, "Sign in to Telegram first.", Toast.LENGTH_LONG).show()
+            return true
+        }
+        val invite = if (scheme == "tg") {
+            uri.getQueryParameter("invite")?.takeIf { it.isNotBlank() }?.let { "https://t.me/+" + it }
+        } else rawUrl
+        val path = uri.path.orEmpty().trim('/')
+        val invitePath = scheme == "tg" || path.startsWith("+") || path.startsWith("joinchat/", true)
+        if (invitePath && invite != null) {
+            activeClient.send(TdApi.CheckChatInviteLink(invite), Client.ResultHandler { checked ->
+                if (checked is TdApi.ChatInviteLinkInfo) {
+                    activeClient.send(TdApi.JoinChatByInviteLink(invite), Client.ResultHandler { joined ->
+                        when (joined) {
+                            is TdApi.ChatJoinResultSuccess -> runOnUiThread {
+                                if (autoLeaveAfterJoin) scheduleTemporaryChannelLeave(joined.chatId, checked.title)
+                                else Toast.makeText(this, "Joined " + checked.title + " inside the app.", Toast.LENGTH_LONG).show()
+                            }
+                            is TdApi.ChatJoinResultRequestSent -> runOnUiThread {
+                                if (autoLeaveAfterJoin && checked.chatId != 0L) {
+                                    pendingTemporaryChannelIds.add(checked.chatId)
+                                    temporaryChannelStatus = "Join request sent; the 60-second leave timer starts after approval."
+                                } else {
+                                    Toast.makeText(this, "Join request sent for approval.", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                            is TdApi.Error -> runOnUiThread {
+                                Toast.makeText(this, "Telegram join failed: " + joined.message, Toast.LENGTH_LONG).show()
+                            }
+                            else -> runOnUiThread {
+                                Toast.makeText(this, "Telegram could not join this invite. Check its approval status.", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    })
+                } else if (checked is TdApi.Error) {
+                    runOnUiThread { Toast.makeText(this, "Invite check failed: " + checked.message, Toast.LENGTH_LONG).show() }
+                } else {
+                    runOnUiThread { Toast.makeText(this, "Telegram returned an invalid invite.", Toast.LENGTH_LONG).show() }
+                }
+            })
+            return true
+        }
+        val username = uri.pathSegments.firstOrNull()?.takeIf { it.isNotBlank() }
+        if (username == null) {
+            Toast.makeText(this, "This Telegram link cannot be opened inside the app.", Toast.LENGTH_LONG).show()
+            return true
+        }
+        activeClient.send(TdApi.SearchPublicChat(username), Client.ResultHandler { found ->
+            if (found is TdApi.Chat) {
+                activeClient.send(TdApi.JoinChat(found.id), Client.ResultHandler { joined ->
+                    when (joined) {
+                        is TdApi.ChatJoinResultSuccess -> runOnUiThread {
+                            if (autoLeaveAfterJoin) scheduleTemporaryChannelLeave(joined.chatId, found.title)
+                            else Toast.makeText(this, "Joined " + found.title + " inside the app.", Toast.LENGTH_LONG).show()
+                        }
+                        is TdApi.ChatJoinResultRequestSent -> runOnUiThread {
+                            if (autoLeaveAfterJoin) {
+                                pendingTemporaryChannelIds.add(found.id)
+                                temporaryChannelStatus = "Join request sent; the 60-second leave timer starts after approval."
+                            } else Toast.makeText(this, "Join request sent for approval.", Toast.LENGTH_LONG).show()
+                        }
+                        is TdApi.Error -> runOnUiThread { Toast.makeText(this, "Telegram join failed: " + joined.message, Toast.LENGTH_LONG).show() }
+                    }
+                })
+            } else if (found is TdApi.Error) {
+                runOnUiThread { Toast.makeText(this, "Could not find Telegram channel: " + found.message, Toast.LENGTH_LONG).show() }
+            }
+        })
+        return true
+    }
+
+    private fun scheduleTemporaryChannelLeave(chatId: Long, title: String) {
+        if (temporaryLeaveTasks.containsKey(chatId)) return
+        pendingTemporaryChannelIds.remove(chatId)
+        val handler = android.os.Handler(mainLooper)
+        var seconds = 60
+        lateinit var task: Runnable
+        task = Runnable {
+            if (seconds <= 0) {
+                temporaryChannelStatus = "Leaving " + title + "…"
+                val activeClient = client
+                if (activeClient == null) {
+                    temporaryChannelStatus = "Could not leave " + title + "; sign in to Telegram again."
+                    temporaryLeaveTasks.remove(chatId)
+                } else {
+                    activeClient.send(TdApi.LeaveChat(chatId), Client.ResultHandler { result ->
+                        runOnUiThread {
+                            temporaryLeaveTasks.remove(chatId)
+                            temporaryChannelStatus = if (result is TdApi.Ok) "Left " + title + "." else "Could not leave " + title + ": " + ((result as? TdApi.Error)?.message ?: "unknown error")
+                        }
+                    })
+                }
+            } else {
+                temporaryChannelStatus = "Joined " + title + "; leaving in " + seconds + " seconds."
+                seconds -= 1
+                handler.postDelayed(task, 1_000L)
+            }
+        }
+        temporaryLeaveTasks[chatId] = task
+        handler.post(task)
     }
 
     private fun clickTelegramBotAction(action: TelegramBotAction, botChatId: Long?, isMagicMovies: Boolean) {
         if (action.url != null) {
-            if (openOfficialTelegramLink(action.url)) return
+            if (openOfficialTelegramLink(action.url, autoLeaveAfterJoin = true)) return
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
             clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Bot link", action.url))
             Toast.makeText(this, "This bot link is not an official Telegram invite; copied instead.", Toast.LENGTH_LONG).show()
@@ -4844,7 +4961,7 @@ class MainActivity : ComponentActivity() {
                         Toast.makeText(this, "Could not open Telegram join request: " + result.message, Toast.LENGTH_LONG).show()
                     } else if (result is TdApi.CallbackQueryAnswer) {
                         val joinUrl = result.url.orEmpty()
-                        if (joinUrl.isNotBlank() && !openOfficialTelegramLink(joinUrl)) {
+                        if (joinUrl.isNotBlank() && !openOfficialTelegramLink(joinUrl, autoLeaveAfterJoin = true)) {
                             Toast.makeText(this, "Telegram returned a link that cannot be opened as an official invite.", Toast.LENGTH_LONG).show()
                         } else if (joinUrl.isBlank() && result.text.isNotBlank()) {
                             Toast.makeText(this, result.text, if (result.showAlert) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
@@ -8547,6 +8664,7 @@ class MainActivity : ComponentActivity() {
                 enabled = starmaxBotStarted && !starmaxBotBusy && starmaxBotSearchQuery.isNotBlank(),
                 modifier = Modifier.fillMaxWidth()
             ) { Text(if (starmaxBotBusy) "Searching..." else "Search") }
+            if (temporaryChannelStatus.isNotBlank()) Text(temporaryChannelStatus, color = Color(0xFF00C8E8))
             if (starmaxBotError.isNotBlank()) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(starmaxBotError, color = Color(0xFFFF9BA9))
@@ -8608,6 +8726,7 @@ class MainActivity : ComponentActivity() {
             }, enabled = magicMoviesBotStarted && !magicMoviesBotBusy && magicMoviesBotSearchQuery.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
                 Text(if (magicMoviesBotBusy) "Searching..." else "Search")
             }
+            if (temporaryChannelStatus.isNotBlank()) Text(temporaryChannelStatus, color = Color(0xFF00C8E8))
             if (magicMoviesBotError.isNotBlank()) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(magicMoviesBotError, color = Color(0xFFFF9BA9))
