@@ -8754,13 +8754,13 @@ class MainActivity : ComponentActivity() {
                         Text("Telegram Login")
                     }
                     Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedButton(onClick = { openStarmaxBotSearch() }, modifier = Modifier.fillMaxWidth()) {
-                        Text("StarMax Bot Search")
-                    }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    OutlinedButton(onClick = { openMagicMoviesBotSearch() }, modifier = Modifier.fillMaxWidth()) {
-                        Text("MagicMovies Bot Search")
-                    }
+                    Text(
+                        "ലോഗിൻ ചെയ്ത് ബോട്ടുകളിൽ Start അമർത്തി സിനിമയുടെ പേര് സെർച്ച് ചെയ്യുക.
+
+അതിനു ശേഷം Saved Messages-ലേക്ക് ഫോർവേഡ് ചെയ്ത് പ്ലേ ചെയ്താൽ വീഡിയോ കാണാം.",
+                        color = Color(0xFFB9C2D0),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
                 }
             }
 
