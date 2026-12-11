@@ -4761,8 +4761,6 @@ class MainActivity : ComponentActivity() {
             if (obj.chatId == starmaxBotChatId || obj.chatId == magicMoviesBotChatId) refreshTelegramBotMessage(obj.chatId, obj.messageId)
         } else if (obj is TdApi.UpdateMessageEdited) {
             if (obj.chatId == starmaxBotChatId || obj.chatId == magicMoviesBotChatId) refreshTelegramBotMessage(obj.chatId, obj.messageId)
-        } else if (obj is TdApi.UpdateMessageReplyMarkup) {
-            if (obj.chatId == starmaxBotChatId || obj.chatId == magicMoviesBotChatId) refreshTelegramBotMessage(obj.chatId, obj.messageId)
         } else if (obj is TdApi.UpdateNewMessage) {
             val incoming = obj.message
             val sender = incoming.senderId
