@@ -2213,9 +2213,9 @@ private const val FALLBACK_START_COUNTDOWN_SECONDS = 3L
 private const val TORRENT_PREPARE_BYTES = 4L * 1024L * 1024L
 
 // Use a small first range for quick startup, then larger ranges for throughput.
-private const val TELEGRAM_STREAM_INITIAL_CHUNK_BYTES = 256L * 1024L
-private const val TELEGRAM_STREAM_CHUNK_BYTES = 1L * 1024L * 1024L
-private const val TELEGRAM_STREAM_READ_BYTES = 512L * 1024L
+private const val TELEGRAM_STREAM_INITIAL_CHUNK_BYTES = 128L * 1024L
+private const val TELEGRAM_STREAM_CHUNK_BYTES = 512L * 1024L
+private const val TELEGRAM_STREAM_READ_BYTES = 256L * 1024L
 
 
 class TdFileDataSource(
