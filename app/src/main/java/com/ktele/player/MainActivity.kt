@@ -8456,14 +8456,14 @@ class MainActivity : ComponentActivity() {
                     OutlinedButton(onClick = { clickTelegramBotAction(action, starmaxBotChatId, false) }, modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) { Text(action.title) }
                 }
                 items(starmaxBotVideos) { video ->
-                    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
-                        Column(modifier = Modifier.fillMaxWidth().clickable { playing = video }.focusable()) {
+                    OutlinedButton(
+                        onClick = { forwardBotVideoToSavedMessages(starmaxBotChatId, video) },
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
                             Text(video.title)
                             Text(video.info, style = MaterialTheme.typography.bodySmall, color = Color(0xFFB9C2D0))
-                        }
-                        Spacer(modifier = Modifier.height(6.dp))
-                        OutlinedButton(onClick = { forwardBotVideoToSavedMessages(starmaxBotChatId, video) }, modifier = Modifier.fillMaxWidth()) {
-                            Text("Forward to Saved Messages")
+                            Text("Tap to forward to Saved Messages", style = MaterialTheme.typography.labelSmall, color = Color(0xFF00C8E8))
                         }
                     }
                 }
@@ -8515,13 +8515,15 @@ class MainActivity : ComponentActivity() {
                     OutlinedButton(onClick = { clickTelegramBotAction(action, magicMoviesBotChatId, true) }, modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) { Text(action.title) }
                 }
                 items(magicMoviesBotVideos) { video ->
-                    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
-                        Column(modifier = Modifier.fillMaxWidth().clickable { playing = video }.focusable()) {
+                    OutlinedButton(
+                        onClick = { forwardBotVideoToSavedMessages(magicMoviesBotChatId, video) },
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
                             Text(video.title)
                             Text(video.info, style = MaterialTheme.typography.bodySmall, color = Color(0xFFB9C2D0))
+                            Text("Tap to forward to Saved Messages", style = MaterialTheme.typography.labelSmall, color = Color(0xFF00C8E8))
                         }
-                        Spacer(modifier = Modifier.height(6.dp))
-                        OutlinedButton(onClick = { forwardBotVideoToSavedMessages(magicMoviesBotChatId, video) }, modifier = Modifier.fillMaxWidth()) { Text("Forward to Saved Messages") }
                     }
                 }
             }
