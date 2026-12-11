@@ -4945,8 +4945,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun clickTelegramBotAction(action: TelegramBotAction, botChatId: Long?, isMagicMovies: Boolean) {
+        val autoLeaveAfterJoin = botChatId != null &&
+            action.chatId == botChatId &&
+            (botChatId == starmaxBotChatId || botChatId == magicMoviesBotChatId)
         if (action.url != null) {
-            if (openOfficialTelegramLink(action.url, autoLeaveAfterJoin = true)) return
+            if (openOfficialTelegramLink(action.url, autoLeaveAfterJoin = autoLeaveAfterJoin)) return
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
             clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Bot link", action.url))
             Toast.makeText(this, "This bot link is not an official Telegram invite; copied instead.", Toast.LENGTH_LONG).show()
@@ -4961,7 +4964,7 @@ class MainActivity : ComponentActivity() {
                         Toast.makeText(this, "Could not open Telegram join request: " + result.message, Toast.LENGTH_LONG).show()
                     } else if (result is TdApi.CallbackQueryAnswer) {
                         val joinUrl = result.url.orEmpty()
-                        if (joinUrl.isNotBlank() && !openOfficialTelegramLink(joinUrl, autoLeaveAfterJoin = true)) {
+                        if (joinUrl.isNotBlank() && !openOfficialTelegramLink(joinUrl, autoLeaveAfterJoin = autoLeaveAfterJoin)) {
                             Toast.makeText(this, "Telegram returned a link that cannot be opened as an official invite.", Toast.LENGTH_LONG).show()
                         } else if (joinUrl.isBlank() && result.text.isNotBlank()) {
                             Toast.makeText(this, result.text, if (result.showAlert) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
