@@ -3340,7 +3340,9 @@ private val BLOCKED_AD_HOST_MARKERS = listOf(
     "popunder.net", "adfoc.us", "clickadilla.com", "exosrv.com",
     "smartadserver.com", "casalemedia.com", "rubiconproject.com", "openx.net",
     "pubmatic.com", "adsrvr.org", "moatads.com", "adform.net",
-    "fannerascared.com", "d7oc8z3lu6svo.cloudfront.net"
+    "fannerascared.com", "d7oc8z3lu6svo.cloudfront.net",
+    "dotflix.website", "hubcloud.mov", "new10.gdflix.io", "new11.gdflix.io",
+    "vik1ngf1le.online", "gofile.io", "drivenext.cfd"
 )
 
 private val BLOCKED_AD_PATH_MARKERS = listOf(
@@ -3409,6 +3411,7 @@ private val BLOCKED_ADULT_HOST_MARKERS = listOf(
 private fun isExplicitAdultDestination(rawUrl: String): Boolean {
     val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return false
     val host = uri.host?.lowercase() ?: return false
+    if (host.contains("viztu") || host.contains("vistu")) return true
     if (BLOCKED_ADULT_HOST_MARKERS.any { host == it || host.endsWith(".$it") }) return true
     val path = uri.path.orEmpty().lowercase()
     return listOf("/adult", "/porn", "/xxx", "/erotic", "/nude", "/explicit")
@@ -3598,162 +3601,116 @@ private const val MOVIE_COLLECTION_POSTER_HOOK = """
 (function() {
     if (window.__kteleMovieCollectionPosterHook) return;
     window.__kteleMovieCollectionPosterHook = true;
-    var cache = Object.create(null);
-    var pending = Object.create(null);
-    var seen = Object.create(null);
-    function cleanLabel(value) {
-        return String(value || "").replace(/\s+/g, " ").replace(/\s*\[(?:HDRip|WEB[- ]?DL|BluRay|4K|2160p|1080p|720p)\]\s*$/i, "").trim();
+    function isReleaseLink(a) {
+        var text = (a.innerText || a.textContent || "").replace(/\s+/g, " ").trim();
+        return /\[(?:HDRip|WEB[- ]?DL|BluRay|4K|2160p|1080p|720p)\]/i.test(text);
     }
-    function isReleaseLink(anchor) {
-        var label = (anchor.innerText || anchor.textContent || "").replace(/\s+/g, " ").trim();
-        return /\[(?:HDRip|WEB[- ]?DL|BluRay|4K|2160p|1080p|720p)\]/i.test(label);
+    function qualityRank(text) {
+        text = String(text || "").toLowerCase();
+        if (/\b(?:2160p|4k|uhd)\b/.test(text)) return 4;
+        if (/\b1080p\b/.test(text)) return 3;
+        if (/\b720p\b/.test(text)) return 2;
+        if (/\b(?:540p|480p)\b/.test(text)) return 1;
+        return 0;
     }
-    function fetchDetails(href) {
-        if (cache[href]) return Promise.resolve(cache[href]);
-        if (pending[href]) return pending[href];
-        pending[href] = fetch(href, {credentials:"include"}).then(function(response) {
-            if (!response.ok) throw new Error("detail unavailable");
+    function qualityLabel(text) {
+        var m = String(text || "").match(/\b(2160p|4k|1080p|720p|540p|480p)\b/i);
+        return m ? m[1].toUpperCase() : "MAGNET";
+    }
+    function parseMagnet(value, label) {
+        if (!value) return null;
+        var raw = String(value).replace(/&amp;/gi, "&").replace(/&#38;/gi, "&").trim();
+        var match = raw.match(/magnet:\?[^"'<>\s]+/i);
+        if (!match && /^magnet:/i.test(raw)) match = [raw];
+        if (!match) return null;
+        var href = match[0].replace(/[),;]+$/, "");
+        var info = String(label || "") + " " + href;
+        if (/\b(?:adult|porn|xxx|hentai|nude)\b/i.test(info)) return null;
+        return {href:href,label:String(label || ""),rank:qualityRank(info),quality:qualityLabel(info)};
+    }
+    function fetchRelease(url) {
+        return fetch(url, {credentials:"include"}).then(function(response) {
+            if (!response.ok) throw new Error("release unavailable");
             return response.text();
         }).then(function(html) {
             var doc = new DOMParser().parseFromString(html, "text/html");
+            var ogImage = doc.querySelector('meta[property="og:image"]');
+            var poster = ogImage && ogImage.content ? ogImage.content : "";
             var titleNode = doc.querySelector('meta[property="og:title"]') || doc.querySelector("h1,h2");
-            var title = titleNode ? (titleNode.content || titleNode.innerText || titleNode.textContent || "") : "";
-            title = String(title).replace(/\s+/g, " ").trim();
-            var descriptionNode = doc.querySelector('meta[property="og:description"]') || doc.querySelector('meta[name="description"]');
-            var description = descriptionNode ? String(descriptionNode.content || "").replace(/\s+/g, " ").trim() : "";
-            var og = doc.querySelector('meta[property="og:image"]');
-            var poster = og && og.content ? og.content : "";
-            if (!poster) {
-                var images = Array.from(doc.querySelectorAll("img"));
-                var selected = images.find(function(image) {
-                    var src = image.getAttribute("src") || image.getAttribute("data-src") || image.getAttribute("data-original") || image.getAttribute("data-lazy-src") || "";
-                    var info = (src + " " + (image.alt || "") + " " + (image.title || "") + " " + String(image.className || "")).toLowerCase();
-                    var width = parseInt(image.getAttribute("width") || "0", 10);
-                    var height = parseInt(image.getAttribute("height") || "0", 10);
-                    return src && !/logo|avatar|icon|banner|sprite|profile/.test(info) && (/poster|cover|movie|film/.test(info) || (height > width && height > 120));
-                });
-                if (selected) poster = selected.getAttribute("src") || selected.getAttribute("data-src") || selected.getAttribute("data-original") || selected.getAttribute("data-lazy-src") || "";
+            var title = titleNode ? String(titleNode.content || titleNode.innerText || titleNode.textContent || "").replace(/\s+/g, " ").trim() : "";
+            var magnets = [];
+            function add(value, label) {
+                var item = parseMagnet(value, label);
+                if (item && !magnets.some(function(x) { return x.href === item.href; })) magnets.push(item);
             }
-            var fsl = Array.from(doc.querySelectorAll("a[href],[data-href],[data-url],[data-link]")).find(function(node) {
-                var label = (node.innerText || node.textContent || node.getAttribute("aria-label") || "").toLowerCase();
-                return label.indexOf("fslv2") >= 0 && label.indexOf("server") >= 0;
+            Array.from(doc.querySelectorAll('a[href], [data-magnet], [data-href], [data-url], [onclick]')).forEach(function(node) {
+                var label = (node.innerText || node.textContent || node.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
+                [node.getAttribute("href"),node.getAttribute("data-magnet"),node.getAttribute("data-href"),node.getAttribute("data-url"),node.getAttribute("onclick")].forEach(function(value) { add(value, label); });
             });
-            var fslHref = fsl ? (fsl.href || fsl.getAttribute("data-href") || fsl.getAttribute("data-url") || fsl.getAttribute("data-link") || "") : "";
-            function qualityScore(value) {
-                var text = String(value || "").toLowerCase();
-                if (/\b(?:2160p|4k|uhd)\b/.test(text)) return 4;
-                if (/\b1080p\b/.test(text)) return 3;
-                if (/\b720p\b/.test(text)) return 2;
-                if (/\b(?:540p|480p)\b/.test(text)) return 1;
-                return 0;
-            }
-            var candidates = Array.from(doc.querySelectorAll("a[href]")).map(function(a) {
-                var href = a.href || "";
-                var label = (a.innerText || a.textContent || a.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
-                var value = label + " " + href;
-                var kind = /^magnet:/i.test(href) ? "magnet" : (/\.(?:mkv|mp4|m4v|webm|mov|avi|ts)(?:$|[?#])/i.test(href) ? "media" : "server");
-                var score = qualityScore(value);
-                var relevant = kind === "magnet" || kind === "media" || (score > 0 && /download|server|torrent|play|stream/i.test(value));
-                return relevant ? {href:href,label:label,kind:kind,score:score,value:value} : null;
-            }).filter(Boolean);
-            var magnets = candidates.filter(function(item) { return item.kind === "magnet"; });
-            magnets.sort(function(a, b) { return b.score - a.score; });
-            var selected = magnets[0] || null;
-            if (!selected) {
-                candidates.sort(function(a, b) { return b.score - a.score; });
-                selected = candidates[0] || (fslHref ? {href:fslHref,kind:"server",score:0} : null);
-            }
-            var result = {title:title,description:description,poster:poster,fsl:fslHref,playUrl:selected ? selected.href : "",playKind:selected ? selected.kind : ""};
-            cache[href] = result;
-            return result;
-        }).catch(function() { var empty = {title:"",poster:"",fsl:""}; cache[href] = empty; return empty; });
-        return pending[href];
-    }
-    function buildTiles() {
-        var bodyText = ((document.body && document.body.innerText) || "").slice(0, 7000).toLowerCase();
-        var categoryContext = (window.location.href + " " + (document.title || "") + " " + ((document.querySelector(".ipsBreadcrumb,[aria-label*=breadcrumb],.breadcrumb,h1") || {}).innerText || "")).replace(/[-_]/g, " ").toLowerCase();
-        var supportedLanguage = /\b(?:malayalam|tamil|hindi|english|telugu|kannada)\b/i.test(categoryContext);
-        var categoryReleaseCount = Array.from(document.querySelectorAll("a[href]")).filter(isReleaseLink).length;
-        if (!supportedLanguage || categoryReleaseCount < 2) return;
-        Array.from(document.querySelectorAll("a[href]")).forEach(function(anchor) {
-            if (anchor.getAttribute("data-k-universe-poster") === "1" || !isReleaseLink(anchor)) return;
-            var href = anchor.href;
-            try { if (new URL(href).origin !== window.location.origin) return; } catch (error) { return; }
-            if (seen[href]) { anchor.style.display = "none"; return; }
-            seen[href] = true;
-            var rawLabel = (anchor.innerText || anchor.textContent || "").replace(/\s+/g, " ").trim();
-            var qualityMatch = rawLabel.match(/\[(?:HDRip|WEB[- ]?DL|BluRay|4K|2160p|1080p|720p)\]/i);
-            var detailStart = rawLabel.search(/\b(?:TRUE\s+)?(?:WEB[- ]?DL|HDRip|BluRay|2160p|1080p|720p|4K)\b/i);
-            var fallbackTitle = (detailStart > 0 ? rawLabel.slice(0, detailStart) : cleanLabel(rawLabel)).trim() || "Movie";
-            var fallbackDetails = detailStart > 0 ? rawLabel.slice(detailStart).trim() : "";
-            anchor.setAttribute("data-k-universe-poster", "1");
-            anchor.style.cssText = "display:flex!important;flex-direction:column!important;gap:8px!important;width:100%!important;box-sizing:border-box!important;padding:9px!important;margin:8px 0!important;border:1px solid rgba(118,190,255,.25)!important;border-radius:16px!important;background:linear-gradient(155deg,#172338,#101725 75%)!important;color:#fff!important;text-decoration:none!important;box-shadow:0 12px 26px rgba(0,0,0,.36)!important";
-            anchor.textContent = "";
-            var poster = document.createElement("img");
-            poster.alt = fallbackTitle + " poster";
-            poster.loading = "lazy";
-            poster.style.cssText = "display:block;width:100%;height:240px;object-fit:cover;border-radius:12px;background:radial-gradient(ellipse at 20% 10%,rgba(35,137,190,.6),transparent 40%),linear-gradient(145deg,#182947,#281736,#0d1422)";
-            anchor.appendChild(poster);
-            var title = document.createElement("div");
-            title.style.cssText = "padding:2px 3px;color:#fff;font-size:16px;font-weight:800;line-height:1.35";
-            title.textContent = fallbackTitle;
-            anchor.appendChild(title);
-            var details = document.createElement("div");
-            details.style.cssText = "padding:0 3px 5px;color:#b9c4d4;font-size:12px;font-weight:500;line-height:1.4;max-height:76px;overflow:hidden";
-            details.textContent = fallbackDetails;
-            anchor.appendChild(details);
-            if (qualityMatch) {
-                var badge = document.createElement("span");
-                badge.textContent = qualityMatch[0].replace(/[\[\]]/g, "").toUpperCase();
-                badge.style.cssText = "align-self:flex-start;margin:0 2px 2px;padding:4px 9px;border:1px solid rgba(90,206,255,.38);border-radius:999px;background:rgba(31,117,158,.22);color:#85dcff;font-size:10px;font-weight:800;letter-spacing:1px";
-                anchor.appendChild(badge);
-            }
-            var playButton = document.createElement("button");
-            playButton.type = "button";
-            playButton.style.cssText = "display:flex;align-items:center;justify-content:center;gap:9px;width:100%;min-height:50px;margin:0 0 10px;padding:10px 14px;border:1px solid rgba(81,220,255,.55);border-radius:15px;background:linear-gradient(100deg,#08b9dc,#1678db 60%,#7d43d8);color:#fff;font-weight:800;font-size:14px;cursor:pointer";
-            var logo = document.createElement("img");
-            logo.alt = "K Universe";
-            logo.style.cssText = "width:30px;height:30px;object-fit:contain;border-radius:7px;background:#fff;padding:2px";
-            try { logo.src = window.KTeleBrowserUi.getKUniverseLogoDataUrl(); } catch (error) {}
-            logo.onerror = function() {
-                logo.style.display = "none";
-                var fallback = document.createElement("span");
-                fallback.textContent = "K";
-                fallback.style.cssText = "display:inline-flex;align-items:center;justify-content:center;width:27px;height:27px;border-radius:50%;background:#fff;color:#147dbb;font-size:17px;font-weight:900";
-                playButton.insertBefore(fallback, playText);
-            };
-            var playText = document.createElement("span");
-            playText.textContent = "K UNIVERSE  ·  PLAY NOW";
-            playButton.appendChild(logo); playButton.appendChild(playText);
-            playButton.setAttribute("aria-label", "K-UNIVERSE Play Now - " + fallbackTitle);
-            playButton.addEventListener("click", function(event) {
-                event.preventDefault(); event.stopPropagation();
-                var bridge = window.KTeleTorrent;
-                var playUrl = playButton.getAttribute("data-play-url") || playButton.getAttribute("data-fsl-url") || "";
-                if (!bridge || !playUrl) { window.location.href = href; return; }
-                if (/^magnet:/i.test(playUrl) && typeof bridge.playTorrent === "function") bridge.playTorrent(playUrl);
-                else if (typeof bridge.playDirectMedia === "function") bridge.playDirectMedia(playUrl);
-                else window.location.href = href;
-            });
-            anchor.insertAdjacentElement("afterend", playButton);
-            fetchDetails(href).then(function(detail) {
-                if (detail.poster) {
-                    try { poster.src = new URL(detail.poster, href).href; } catch (error) { poster.src = detail.poster; }
-                }
-                if (detail.title) title.textContent = cleanLabel(detail.title) || fallbackTitle;
-                if (detail.description) details.textContent = detail.description.slice(0, 280);
-                if (detail.fsl) playButton.setAttribute("data-fsl-url", new URL(detail.fsl, href).href);
-                if (detail.playUrl) {
-                    playButton.setAttribute("data-play-url", /^magnet:/i.test(detail.playUrl) ? detail.playUrl : new URL(detail.playUrl, href).href);
-                    playButton.setAttribute("data-play-kind", detail.playKind || "");
-                    playButton.style.display = "flex";
-                }
-            });
+            var embedded = html.match(/magnet:\?[^"'<>\s]+/ig) || [];
+            embedded.forEach(function(value) { add(value, title); });
+            magnets.sort(function(a, b) { return b.rank - a.rank; });
+            return {title:title,poster:poster,magnets:magnets};
         });
     }
-    buildTiles();
-    if (document.body && window.MutationObserver) new MutationObserver(buildTiles).observe(document.body, {childList:true,subtree:true});
-    [500, 1400, 3000, 5500].forEach(function(delay) { setTimeout(buildTiles, delay); });
+    var context = (window.location.href + " " + (document.title || "") + " " + ((document.querySelector(".ipsBreadcrumb,[aria-label*=breadcrumb],.breadcrumb,h1") || {}).innerText || "") + " " + ((document.body && document.body.innerText) || "").slice(0, 1500)).replace(/[-_]/g, " ").toLowerCase();
+    var supportedLanguage = /\b(?:malayalam|tamil|hindi|english|telugu|kannada)\b/i.test(context);
+    var sourceLinks = Array.from(document.querySelectorAll("a[href]")).filter(function(a) {
+        if (!isReleaseLink(a)) return false;
+        try { return new URL(a.href).origin === window.location.origin; } catch (_) { return false; }
+    });
+    if (!supportedLanguage || sourceLinks.length < 2) return;
+    var groups = Object.create(null);
+    sourceLinks.forEach(function(a) {
+        var raw = (a.innerText || a.textContent || "").replace(/\s+/g, " ").trim();
+        var cut = raw.search(/\b(?:TRUE\s+)?(?:WEB[- ]?DL|HDRip|BluRay|2160p|1080p|720p|4K)\b/i);
+        var title = (cut > 0 ? raw.slice(0, cut) : raw.replace(/\s*\[(?:HDRip|WEB[- ]?DL|BluRay|4K|2160p|1080p|720p).*$/i, "")).replace(/\bHQ\b/ig, "").trim() || "Movie";
+        var key = title.toLowerCase();
+        if (!groups[key]) groups[key] = {title:title,poster:(a.querySelector("img") || {}).src || "",releases:[]};
+        groups[key].releases.push({url:a.href,label:raw,quality:qualityLabel(raw)});
+    });
+    var gallery = document.createElement("main");
+    gallery.id = "ktele-magnet-gallery";
+    gallery.style.cssText = "display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:14px;padding:14px;background:#090b11;color:#fff;min-height:100vh;box-sizing:border-box";
+    document.documentElement.style.cssText = "background:#090b11!important";
+    document.body.style.cssText = "margin:0!important;padding:0!important;background:#090b11!important";
+    document.body.replaceChildren(gallery);
+    Object.keys(groups).forEach(function(key) {
+        var group = groups[key];
+        var card = document.createElement("section");
+        card.style.cssText = "display:flex;flex-direction:column;gap:10px;padding:9px;border:1px solid rgba(118,190,255,.25);border-radius:16px;background:linear-gradient(155deg,#172338,#101725 75%);box-shadow:0 12px 26px rgba(0,0,0,.36)";
+        var poster = document.createElement("img");
+        poster.alt = group.title + " poster";
+        poster.loading = "lazy";
+        poster.style.cssText = "width:100%;aspect-ratio:2/3;object-fit:cover;border-radius:11px;background:linear-gradient(145deg,#182947,#281736,#0d1422)";
+        if (group.poster) { try { poster.src = new URL(group.poster, window.location.href).href; } catch (_) { poster.src = group.poster; } }
+        var title = document.createElement("div");
+        title.textContent = group.title;
+        title.style.cssText = "color:#fff;font-size:16px;font-weight:800;line-height:1.35";
+        var magnetList = document.createElement("div");
+        magnetList.style.cssText = "display:flex;flex-direction:column;gap:7px";
+        card.appendChild(poster); card.appendChild(title); card.appendChild(magnetList); gallery.appendChild(card);
+        Promise.all(group.releases.map(function(release) { return fetchRelease(release.url).then(function(data) { return {release:release,data:data}; }).catch(function() { return null; }); })).then(function(results) {
+            var entries = [];
+            results.filter(Boolean).forEach(function(result) {
+                if (!group.poster && result.data.poster) { try { poster.src = new URL(result.data.poster, result.release.url).href; } catch (_) { poster.src = result.data.poster; } }
+                if (!group.title || group.title === "Movie") { if (result.data.title) title.textContent = result.data.title; }
+                result.data.magnets.forEach(function(magnet) {
+                    if (!magnet.rank) { magnet.quality = result.release.quality; magnet.rank = qualityRank(result.release.quality); }
+                    if (!entries.some(function(item) { return item.href === magnet.href; })) entries.push(magnet);
+                });
+            });
+            entries.sort(function(a,b) { return b.rank-a.rank; });
+            entries.forEach(function(magnet) {
+                var link = document.createElement("a");
+                link.href = magnet.href;
+                link.textContent = "MAGNET · " + magnet.quality;
+                link.setAttribute("aria-label", "Play " + group.title + " " + magnet.quality + " magnet");
+                link.style.cssText = "display:block;text-align:center;padding:11px 8px;border-radius:12px;background:linear-gradient(100deg,#08b9dc,#1678db 60%,#7d43d8);color:#fff;font-weight:800;text-decoration:none";
+                magnetList.appendChild(link);
+            });
+        });
+    });
 })();
 """
 
