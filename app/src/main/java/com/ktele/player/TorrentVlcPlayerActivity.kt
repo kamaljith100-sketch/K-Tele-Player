@@ -75,7 +75,7 @@ class TorrentVlcPlayerActivity : Activity() {
             status.text = if (isRemoteTelegramStream) {
                 val firstDataAt = TorrentVlcSession.firstTelegramDataAtMs
                 val firstData = if (firstDataAt > 0L) "First data: " + elapsedLabel(firstDataAt - playerOpenedAtMs) else "Waiting for Telegram data: " + elapsedLabel(elapsed)
-                firstData + "\nSent to VLC: " + dataSizeLabel(TorrentVlcSession.telegramBytesSentToVlc)
+                "Waiting for VLC: " + elapsedLabel(elapsed) + "\n" + firstData + " · Sent to VLC: " + dataSizeLabel(TorrentVlcSession.telegramBytesSentToVlc)
             } else {
                 "Starting VLC: " + elapsedLabel(elapsed)
             }
@@ -137,7 +137,7 @@ class TorrentVlcPlayerActivity : Activity() {
             if (url.startsWith("http://", true) || url.startsWith("https://", true)) {
                 val telegramStream = TorrentVlcSession.telegramFileId != null &&
                     url.startsWith("http://127.0.0.1:", ignoreCase = true)
-                addOption(if (telegramStream) ":network-caching=700" else ":network-caching=5000")
+                addOption(if (telegramStream) ":network-caching=100" else ":network-caching=5000")
             }
         }
 
