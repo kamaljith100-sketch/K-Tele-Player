@@ -141,6 +141,7 @@ class TorrentVlcPlayerActivity : Activity() {
             addOption(":freetype-color=${subtitleColorValues[subtitleColorName] ?: "16777215"}")
             addOption(":freetype-outline-color=0")
             addOption(":freetype-outline-thickness=3")
+            if (url.substringBefore('?').endsWith(".mkv", ignoreCase = true)) addOption(":demux=mkv")
             val referer = TorrentVlcSession.directReferer
             val userAgent = TorrentVlcSession.directUserAgent
             if (referer.isNotBlank()) addOption(":http-referrer=${referer}")
@@ -513,15 +514,15 @@ class TorrentVlcPlayerActivity : Activity() {
                     val server = TorrentVlcStreamServer(currentTorrent, videoFile, size)
                     server.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
                     streamServer = server
-                    "http://127.0.0.1:${server.listeningPort}/video"
+                    "http://127.0.0.1:${server.listeningPort}" + videoStreamPath(videoFile.name)
                 }
                 localTelegramFile?.isFile == true -> Uri.fromFile(localTelegramFile).toString()
                 telegramFileId != null && telegramFetch != null && currentSize > 0L -> {
                     isRemoteTelegramStream = true
-                    val server = TelegramVlcStreamServer(telegramFetch, telegramFileId, currentSize)
+                    val server = TelegramVlcStreamServer(telegramFetch, telegramFileId, currentSize, TorrentVlcSession.title)
                     server.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
                     streamServer = server
-                    "http://127.0.0.1:${server.listeningPort}/video"
+                    "http://127.0.0.1:${server.listeningPort}" + videoStreamPath(TorrentVlcSession.title)
                 }
                 else -> {
                     status.visibility = View.VISIBLE
@@ -727,6 +728,23 @@ internal object TorrentVlcSession {
     }
 }
 
+private fun videoStreamPath(fileName: String): String {
+    val extension = File(fileName).extension.lowercase()
+    return if (extension.matches(Regex("[a-z0-9]{1,8}"))) "/video." + extension else "/video"
+}
+
+private fun videoStreamMimeType(fileName: String): String = when (File(fileName).extension.lowercase()) {
+    "mkv" -> "video/x-matroska"
+    "mp4", "m4v" -> "video/mp4"
+    "webm" -> "video/webm"
+    "mov" -> "video/quicktime"
+    "avi" -> "video/x-msvideo"
+    "ts", "m2ts" -> "video/mp2t"
+    "mpg", "mpeg" -> "video/mpeg"
+    "3gp" -> "video/3gpp"
+    else -> "application/octet-stream"
+}
+
 private class TorrentVlcStreamServer(
     private val torrent: Torrent,
     private val videoFile: File,
@@ -766,7 +784,7 @@ private class TorrentVlcStreamServer(
         val responseStatus = if (rangeHeader.isNullOrBlank()) Response.Status.OK else Response.Status.PARTIAL_CONTENT
         val response = newFixedLengthResponse(
             responseStatus,
-            "application/octet-stream",
+            videoStreamMimeType(videoFile.name),
             TorrentPieceInputStream(torrent, videoFile, start, length),
             length
         )
@@ -776,7 +794,7 @@ private class TorrentVlcStreamServer(
     }
 }
 
-private class TelegramVlcStreamServer(private val fetch: (TdApi.Function<*>) -> TdApi.Object?, private val fileId: Int, fileSize: Long) : NanoHTTPD("127.0.0.1", 0) {
+private class TelegramVlcStreamServer(private val fetch: (TdApi.Function<*>) -> TdApi.Object?, private val fileId: Int, fileSize: Long, private val fileName: String) : NanoHTTPD("127.0.0.1", 0) {
     private val contentSize = fileSize
     override fun serve(session: IHTTPSession): Response {
         if (contentSize <= 0L) return newFixedLengthResponse(Response.Status.INTERNAL_ERROR, "text/plain", "Telegram file size is not ready")
@@ -799,7 +817,7 @@ private class TelegramVlcStreamServer(private val fetch: (TdApi.Function<*>) -> 
         end = end.coerceAtMost(contentSize - 1L)
         val length = end - start + 1L
         val status = if (rangeHeader.isNullOrBlank()) Response.Status.OK else Response.Status.PARTIAL_CONTENT
-        val response = newFixedLengthResponse(status, "application/octet-stream", TelegramVlcInputStream(fetch, fileId, contentSize, start, length), length)
+        val response = newFixedLengthResponse(status, videoStreamMimeType(fileName), TelegramVlcInputStream(fetch, fileId, contentSize, start, length), length)
         response.addHeader("Accept-Ranges", "bytes")
         if (!rangeHeader.isNullOrBlank()) response.addHeader("Content-Range", "bytes " + start + "-" + end + "/" + contentSize)
         return response
