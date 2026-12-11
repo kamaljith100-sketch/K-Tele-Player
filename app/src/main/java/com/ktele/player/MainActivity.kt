@@ -3325,10 +3325,13 @@ private fun isBlockedAdRequest(rawUrl: String): Boolean {
         BLOCKED_AD_PATH_MARKERS.any { lowerUrl.contains(it) }
 }
 private fun isSuspiciousAdLandingUrl(rawUrl: String): Boolean {
-    val value = rawUrl.lowercase()
+    val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return false
+    val host = uri.host?.lowercase().orEmpty()
+    val value = Uri.decode(rawUrl).replace('+', ' ').lowercase()
+    if (host == "casinovora.pro" || host.endsWith(".casinovora.pro")) return true
     val gambling = listOf("casino", "gambling", "betting", "sportsbook", "slotlounge", "lucky7", "neosurf")
         .any { value.contains(it) }
-    val promotion = listOf("bonus", "deposit", "play-now", "choose-and-play", "sponsored", "affiliate", "casino-review")
+    val promotion = listOf("bonus", "deposit", "free spin", "free-spin", "freespin", "play-now", "play now", "choose-and-play", "choose and play", "sponsored", "affiliate", "casino-review")
         .any { value.contains(it) } || (value.contains("best") && value.contains("casino"))
     return gambling && promotion
 }
@@ -9649,7 +9652,9 @@ class MainActivity : ComponentActivity() {
                             @Volatile private var currentPageUrl: String = ""
 
                             override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
-                                currentPageUrl = url
+                                if (!isBlockedAdRequest(url) && !isSuspiciousAdLandingUrl(url) && !isExplicitAdultDestination(url)) {
+                                    currentPageUrl = url
+                                }
                                 super.doUpdateVisitedHistory(view, url, isReload)
                             }
 
@@ -9664,11 +9669,14 @@ class MainActivity : ComponentActivity() {
 
                             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                                 runOnUiThread { toolbar.visibility = android.view.View.VISIBLE; view.setPadding(0, toolbarTotalHeight, 0, 0) }
-                                if (isExplicitAdultDestination(url)) {
+                                if (isBlockedAdRequest(url) || isSuspiciousAdLandingUrl(url) || isExplicitAdultDestination(url)) {
+                                    val previousSafeUrl = currentPageUrl
                                     view.stopLoading()
-                                    view.onPause()
-                                    Toast.makeText(view.context, "Blocked an adult-content destination for child safety.", Toast.LENGTH_LONG).show()
-                                    if (view.canGoBack()) view.goBack() else view.loadUrl("about:blank")
+                                    pageLoading = false
+                                    pageError = "Blocked an ad or unrelated redirect. Returning to the previous page."
+                                    Toast.makeText(view.context, "Blocked an ad or unrelated redirect.", Toast.LENGTH_SHORT).show()
+                                    if (previousSafeUrl.isNotBlank() && previousSafeUrl != url) view.loadUrl(previousSafeUrl)
+                                    else view.loadUrl("about:blank")
                                     return
                                 }
                                 currentPageUrl = url
