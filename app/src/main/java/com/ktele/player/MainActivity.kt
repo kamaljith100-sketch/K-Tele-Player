@@ -3314,6 +3314,7 @@ private fun isAutoEmbedUrl(rawUrl: String): Boolean {
 }
 
 private fun isBlockedAdRequest(rawUrl: String): Boolean {
+    if (isExplicitAdultDestination(rawUrl)) return true
     if (isAutoEmbedUrl(rawUrl)) return false
 
     val parsed = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return false
@@ -3376,25 +3377,48 @@ private const val AD_CLEANUP_HOOK = """
     var markerPattern = /(^|[-_])(?:ad|ads|advert|advertisement|banner|popunder|sponsor)(?:$|[-_])/i;
     var urlPattern = /(doubleclick|googlesyndication|googleadservices|adservice|adsystem|adnxs|popads|popcash|propellerads|exoclick|onclickads|trafficjunky|adskeeper|adsterra|monetag|clickadu|juicyads|hilltopads|ad-maven|taboola|outbrain|revcontent|mgid|criteo|media\.net|quantserve|scorecardresearch|sharethrough|bidvertiser|googletagmanager|googletagservices)/i;
 
+    function styleBackgroundImage(node) {
+        try { return window.getComputedStyle(node).backgroundImage || ''; } catch (_) { return ''; }
+    }
+
     function hideIfAd(node) {
         if (!(node instanceof Element)) return;
         var id = node.id || '';
         var className = typeof node.className === 'string' ? node.className : '';
         var source = node.getAttribute('src') || node.getAttribute('data-src') || '';
-        var markerText = id + ' ' + className;
-        var hasAdMarker = markerPattern.test(markerText) || urlPattern.test(source);
+        var altText = node.getAttribute('alt') || node.getAttribute('title') || '';
+        var backgroundImage = styleBackgroundImage(node);
+        var markerText = id + ' ' + className + ' ' + altText + ' ' + source + ' ' + backgroundImage;
+        var adultAssetPattern = /(^|[-_\/.])(?:adult|porn|xxx|nsfw|nude|hentai|explicit)(?:$|[-_\/.])/i;
+        var hasAdMarker = markerPattern.test(markerText) || urlPattern.test(source + ' ' + backgroundImage) || adultAssetPattern.test(markerText);
         var tagIsAdMedia = /^(IFRAME|INS|SCRIPT)$/.test(node.tagName) && (hasAdMarker || urlPattern.test(source));
         var style = window.getComputedStyle(node);
         var rect = node.getBoundingClientRect();
         var floating = (style.position === 'fixed' || style.position === 'absolute') && Number(style.zIndex || 0) > 10;
         var centered = rect.width > 180 && rect.height > 60 && rect.top > 70 && rect.bottom < window.innerHeight - 60;
-        var floatingMedia = floating && centered && (
-            /^(IFRAME|INS|IMG)$/.test(node.tagName) ||
-            !!node.querySelector('iframe, ins, img')
-        );
+        var hasBackgroundCreative = !!backgroundImage && backgroundImage !== 'none';
+        var hasCreativeMedia = /^(IFRAME|INS|IMG|VIDEO)$/.test(node.tagName) ||
+            !!node.querySelector('iframe, ins, img, video') || hasBackgroundCreative;
+        var largeOverlay = rect.width >= Math.max(180, window.innerWidth * 0.32) &&
+            rect.height >= Math.max(100, window.innerHeight * 0.22);
+        var hasOverlayAction = node.tagName === 'A' || node.tagName === 'BUTTON' ||
+            !!node.querySelector('a, button, [role=button]');
+        var floatingMedia = floating && centered && hasCreativeMedia &&
+            (largeOverlay || hasOverlayAction);
 
         if (hasAdMarker || tagIsAdMedia || floatingMedia) {
             node.style.setProperty('display', 'none', 'important');
+            var parent = node.parentElement;
+            for (var depth = 0; parent && depth < 3; depth++, parent = parent.parentElement) {
+                var parentStyle = window.getComputedStyle(parent);
+                var parentRect = parent.getBoundingClientRect();
+                if ((parentStyle.position === 'fixed' || parentStyle.position === 'absolute') &&
+                    Number(parentStyle.zIndex || 0) > 10 && parentRect.width > 180 && parentRect.height > 60) {
+                    parent.style.setProperty('display', 'none', 'important');
+                } else {
+                    break;
+                }
+            }
         }
     }
 
@@ -3427,18 +3451,26 @@ private const val AD_CLEANUP_HOOK = """
     function cleanAds(root) {
         if (!root || !root.querySelectorAll) return;
         hideIfAd(root);
-        root.querySelectorAll('iframe, ins, img, script, [id], [class]').forEach(hideIfAd);
+        root.querySelectorAll('iframe, ins, img, video, script, [id], [class], [style]').forEach(hideIfAd);
         removeAdLabeledSections(root);
     }
 
     cleanAds(document.documentElement);
     new MutationObserver(function(records) {
         records.forEach(function(record) {
+            if (record.type === 'attributes') {
+                var target = record.target;
+                if (!(record.attributeName === 'style' && target.style && target.style.display === 'none')) cleanAds(target);
+                return;
+            }
             record.addedNodes.forEach(function(node) {
                 if (node.nodeType === 1) cleanAds(node);
             });
         });
-    }).observe(document.documentElement, { childList: true, subtree: true });
+    }).observe(document.documentElement, {
+        childList: true, subtree: true, attributes: true,
+        attributeFilter: ['style', 'class', 'id', 'src', 'data-src', 'alt', 'title']
+    });
 })();
 """
 
