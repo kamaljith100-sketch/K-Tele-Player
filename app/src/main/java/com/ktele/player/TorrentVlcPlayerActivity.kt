@@ -46,6 +46,7 @@ class TorrentVlcPlayerActivity : Activity() {
     private var passthrough = false
     private var streamUrl: String? = null
     private var qualityInfoBadge: TextView? = null
+    private var statusView: TextView? = null
     private var videoLayout: VLCVideoLayout? = null
     private var selectedSubtitleTrack = -1
     private var selectedSubtitleName: String? = null
@@ -142,6 +143,7 @@ class TorrentVlcPlayerActivity : Activity() {
             if (event.type == MediaPlayer.Event.Playing) {
                 ui.post {
                     if (player !== mp) return@post
+                    statusView?.visibility = View.GONE
                     qualityInfoBadge?.takeIf { it.visibility == View.VISIBLE }?.let { badge ->
                         badge.animate().cancel()
                         badge.animate().alpha(0f).setDuration(350).withEndAction { badge.visibility = View.GONE }.start()
@@ -156,6 +158,14 @@ class TorrentVlcPlayerActivity : Activity() {
                         selectedSubtitleTrack = trackId
                     }
                     if (!resumePlaying) runCatching { mp.pause() }
+                }
+            } else if (event.type == MediaPlayer.Event.EncounteredError) {
+                ui.post {
+                    if (player !== mp) return@post
+                    statusView?.apply {
+                        text = "VLC could not start this stream. Check the Telegram file and connection, then reopen it."
+                        visibility = View.VISIBLE
+                    }
                 }
             }
         }
@@ -216,9 +226,12 @@ class TorrentVlcPlayerActivity : Activity() {
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
             textSize = 16f
+            text = "Connecting to video…"
+            visibility = View.VISIBLE
             setPadding(dp(20), dp(12), dp(20), dp(12))
             setBackgroundColor(0xAA000000.toInt())
         }
+        statusView = status
         val seek = SeekBar(this).apply { max = 1000 }
         val time = TextView(this).apply {
             setTextColor(Color.WHITE)
@@ -432,7 +445,8 @@ class TorrentVlcPlayerActivity : Activity() {
                     return
                 }
             }
-            status.visibility = View.GONE
+            status.text = "Waiting for video data…"
+            status.visibility = View.VISIBLE
             streamUrl = url
             createVideoPlayer(url)
                 val hideControls = object : Runnable {
