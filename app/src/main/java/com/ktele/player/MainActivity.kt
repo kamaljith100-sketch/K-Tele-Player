@@ -4740,11 +4740,25 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun openOfficialTelegramLink(rawUrl: String): Boolean {
+        val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return false
+        val scheme = uri.scheme?.lowercase()
+        val host = uri.host?.lowercase()
+        val officialLink =
+            (scheme == "https" && host in setOf("t.me", "telegram.me")) ||
+                (scheme == "tg" && host in setOf("join", "resolve"))
+        if (!officialLink) return false
+        return runCatching {
+            startActivity(Intent(Intent.ACTION_VIEW, uri))
+        }.isSuccess
+    }
+
     private fun clickTelegramBotAction(action: TelegramBotAction, botChatId: Long?, isMagicMovies: Boolean) {
         if (action.url != null) {
+            if (openOfficialTelegramLink(action.url)) return
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Movie link", action.url))
-            Toast.makeText(this, "Link copied: " + action.url, Toast.LENGTH_LONG).show()
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Bot link", action.url))
+            Toast.makeText(this, "This bot link is not an official Telegram invite; copied instead.", Toast.LENGTH_LONG).show()
             return
         }
         val data = action.callbackData
@@ -4752,7 +4766,16 @@ class MainActivity : ComponentActivity() {
             val request = TdApi.GetCallbackQueryAnswer(action.chatId, action.messageId, TdApi.CallbackQueryPayloadData(data))
             client?.send(request, Client.ResultHandler { result ->
                 runOnUiThread {
-                    if (result is TdApi.Error) Toast.makeText(this, "Could not open result: " + result.message, Toast.LENGTH_LONG).show()
+                    if (result is TdApi.Error) {
+                        Toast.makeText(this, "Could not open Telegram join request: " + result.message, Toast.LENGTH_LONG).show()
+                    } else if (result is TdApi.CallbackQueryAnswer) {
+                        val joinUrl = result.url.orEmpty()
+                        if (joinUrl.isNotBlank() && !openOfficialTelegramLink(joinUrl)) {
+                            Toast.makeText(this, "Telegram returned a link that cannot be opened as an official invite.", Toast.LENGTH_LONG).show()
+                        } else if (joinUrl.isBlank() && result.text.isNotBlank()) {
+                            Toast.makeText(this, result.text, if (result.showAlert) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
+                        }
+                    }
                 }
             }) ?: Toast.makeText(this, "Sign in to Telegram first.", Toast.LENGTH_LONG).show()
             return
