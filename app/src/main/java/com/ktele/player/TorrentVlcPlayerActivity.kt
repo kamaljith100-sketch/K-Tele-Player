@@ -45,6 +45,7 @@ class TorrentVlcPlayerActivity : Activity() {
     private var dragging = false
     private var passthrough = false
     private var streamUrl: String? = null
+    private var qualityInfoBadge: TextView? = null
     private var videoLayout: VLCVideoLayout? = null
     private var selectedSubtitleTrack = -1
     private var selectedSubtitleName: String? = null
@@ -141,6 +142,10 @@ class TorrentVlcPlayerActivity : Activity() {
             if (event.type == MediaPlayer.Event.Playing) {
                 ui.post {
                     if (player !== mp) return@post
+                    qualityInfoBadge?.takeIf { it.visibility == View.VISIBLE }?.let { badge ->
+                        badge.animate().cancel()
+                        badge.animate().alpha(0f).setDuration(350).withEndAction { badge.visibility = View.GONE }.start()
+                    }
                     runCatching { applyVideoAspect(mp) }
                     if (resumeAtMs > 0L) runCatching { mp.time = resumeAtMs }
                     val trackId = selectedSubtitleName
@@ -295,10 +300,30 @@ class TorrentVlcPlayerActivity : Activity() {
             addView(center, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
             addView(bottom, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
         }
+        val qualityBadge = TextView(this).apply {
+            text = TorrentVlcSession.qualityInfo
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            gravity = Gravity.CENTER
+            maxLines = 2
+            setPadding(dp(14), dp(9), dp(14), dp(9))
+            background = GradientDrawable().apply {
+                setColor(0xCC202124.toInt())
+                cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), 0x66888888)
+            }
+            visibility = if (text.toString().isBlank()) View.GONE else View.VISIBLE
+        }
+        qualityInfoBadge = qualityBadge
         val root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             addView(video, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addView(controls, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(qualityBadge, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+                topMargin = dp(64)
+                marginStart = dp(12)
+                marginEnd = dp(12)
+            })
             addView(gestureHint, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
             addView(unlock, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
                 topMargin = dp(14)
@@ -537,6 +562,7 @@ internal object TorrentVlcSession {
     @Volatile var directReferer: String = ""
     @Volatile var directUserAgent: String = ""
     @Volatile var title: String = ""
+    @Volatile var qualityInfo: String = ""
     @Volatile var stopTorrent: (() -> Unit)? = null
 
     fun openDirect(url: String, videoTitle: String, referer: String = "", userAgent: String = "") {
@@ -547,21 +573,23 @@ internal object TorrentVlcSession {
         title = videoTitle
     }
 
-    fun open(source: Torrent, file: File, fileSize: Long, videoTitle: String, onStop: () -> Unit) {
+    fun open(source: Torrent, file: File, fileSize: Long, videoTitle: String, qualityInfo: String = "", onStop: () -> Unit) {
         clearFields()
         torrent = source
         videoFile = file
         size = fileSize
         title = videoTitle
+        this.qualityInfo = qualityInfo
         stopTorrent = onStop
     }
 
-    fun openTelegram(fileId: Int, fileSize: Long, videoTitle: String, downloadedFile: File?, fetch: (TdApi.Function<*>) -> TdApi.Object?) {
+    fun openTelegram(fileId: Int, fileSize: Long, videoTitle: String, downloadedFile: File?, qualityInfo: String = "", fetch: (TdApi.Function<*>) -> TdApi.Object?) {
         clearFields()
         telegramFileId = fileId
         localFile = downloadedFile
         size = fileSize
         title = videoTitle
+        this.qualityInfo = qualityInfo
         telegramFetch = fetch
     }
 
@@ -576,6 +604,7 @@ internal object TorrentVlcSession {
         directReferer = ""
         directUserAgent = ""
         title = ""
+        qualityInfo = ""
         stopTorrent = null
     }
 
