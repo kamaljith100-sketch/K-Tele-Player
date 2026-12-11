@@ -9798,7 +9798,7 @@ class MainActivity : ComponentActivity() {
                             ): WebResourceResponse? {
                                 if (!isAutoEmbedUrl(currentPageUrl) &&
                                     !isAutoEmbedUrl(url) &&
-                                    isBlockedAdRequest(url)) {
+                                    (isBlockedAdRequest(url) || isSuspiciousAdLandingUrl(url) || isExplicitAdultDestination(url))) {
                                     return WebResourceResponse(
                                         "text/plain",
                                         "UTF-8",
