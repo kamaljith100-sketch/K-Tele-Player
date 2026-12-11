@@ -4804,6 +4804,7 @@ class MainActivity : ComponentActivity() {
     private fun setAuthenticationStage(nextStage: String) {
         if (stage == nextStage) return
         stage = nextStage
+        input = ""
         authRequestInFlight = false
         authRequestStage = null
         message = ""
@@ -5252,10 +5253,14 @@ class MainActivity : ComponentActivity() {
                         if (authRequestStage == requestStage) {
                             authRequestInFlight = false
                             authRequestStage = null
-                            message = if (result.message.contains("another authorization query", true)) {
-                                "A Telegram login request is already running. Wait a moment, then try again."
-                            } else {
-                                result.message.ifBlank { "Telegram login failed. Please try again." }
+                            message = when {
+                                result.message.contains("another authorization query", true) ->
+                                    "A Telegram login request is already running. Wait a moment, then try again."
+                                result.message.contains("PHONE_CODE_INVALID", true) || result.message.contains("PHONE_CODE_EXPIRED", true) -> {
+                                    input = ""
+                                    "The Telegram login code is incorrect or expired. Enter the latest code sent by Telegram."
+                                }
+                                else -> result.message.ifBlank { "Telegram login failed. Please try again." }
                             }
                         }
                     }
@@ -8589,7 +8594,12 @@ class MainActivity : ComponentActivity() {
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Text(
-                    text = "ടെലിഗ്രാം വീഡിയോസ് കാണുന്നതിനായി ലോഗിൻ ചെയ്യുക",
+                    text = when (stage) {
+                        "phone" -> "രാജ്യകോഡോടുകൂടിയ ഫോൺ നമ്പർ നൽകുക."
+                        "code" -> "Telegram-ൽ ലഭിച്ച ഏറ്റവും പുതിയ സ്ഥിരീകരണ കോഡ് മാത്രം നൽകുക. ഫോൺ നമ്പർ ഇവിടെ നൽകേണ്ടതില്ല."
+                        "password" -> "Telegram-ന്റെ Two-Step Verification പാസ്‌വേഡ് നൽകുക."
+                        else -> "ടെലിഗ്രാം വീഡിയോസ് കാണുന്നതിനായി ലോഗിൻ ചെയ്യുക"
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color(0xFFB9C2D0)
                 )
