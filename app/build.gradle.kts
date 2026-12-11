@@ -22,8 +22,8 @@ android {
         minSdk = 26
         targetSdk = 35
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
-        versionCode = 54
-        versionName = "1.1.43"
+        versionCode = 55
+        versionName = "1.1.44"
 
         buildConfigField("int", "TG_API_ID", tgApiId.toString())
         buildConfigField("String", "TG_API_HASH", "\"$tgApiHash\"")
