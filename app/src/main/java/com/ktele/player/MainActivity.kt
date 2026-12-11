@@ -4165,6 +4165,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private var stage by mutableStateOf("starting")
+    private var authInput by mutableStateOf("")
     private var message by mutableStateOf("")
     private var authRequestInFlight by mutableStateOf(false)
     private var authRequestStage: String? = null
@@ -8529,7 +8530,6 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun TelegramLoginScreen() {
         val ui = rememberUiMetrics()
-        var input by remember(stage) { mutableStateOf("") }
 
         BackHandler {
             telegramLoginOpen = false
@@ -8585,8 +8585,8 @@ class MainActivity : ComponentActivity() {
                 }
 
                 OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it },
+                    value = authInput,
+                    onValueChange = { authInput = it },
                     label = { Text(label) },
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -8607,7 +8607,7 @@ class MainActivity : ComponentActivity() {
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Button(
-                    onClick = { submit(input) },
+                    onClick = { submit(authInput) },
                     enabled = !authRequestInFlight
                 ) {
                     Text(if (authRequestInFlight) "Please wait..." else "Next")
