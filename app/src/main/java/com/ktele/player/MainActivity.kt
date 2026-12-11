@@ -9373,6 +9373,7 @@ class MainActivity : ComponentActivity() {
             mutableStateOf(loadCompletedDirectMediaDownloads(browserContext))
         }
         var browserView by remember { mutableStateOf<WebView?>(null) }
+        val pendingMalluMvPlay = remember(initialUrl) { java.util.concurrent.atomic.AtomicBoolean(false) }
         val kUniverseLogoDataUrl = remember(browserContext) {
             runCatching {
                 val bytes = browserContext.resources.openRawResource(R.drawable.k_universe_emblem).use { it.readBytes() }
@@ -10022,8 +10023,67 @@ class MainActivity : ComponentActivity() {
                             }
 
                             @JavascriptInterface
+                            fun startMalluMvPlay(movieUrl: String, title: String) {
+                                runOnUiThread {
+                                    val path = runCatching { Uri.parse(movieUrl).path.orEmpty() }.getOrDefault("")
+                                    if (!isMalluMvPage(movieUrl) || !path.startsWith("/movie/")) {
+                                        Toast.makeText(browserContext, "Movie link is not a MalluMV page.", Toast.LENGTH_LONG).show()
+                                    } else {
+                                        pendingMalluMvPlay.set(true)
+                                        mediaOnlySiteRequestMode.set(true)
+                                        if (browserView == null) {
+                                            pendingMalluMvPlay.set(false)
+                                            Toast.makeText(browserContext, "Browser is not ready.", Toast.LENGTH_LONG).show()
+                                        } else browserView?.loadUrl(movieUrl)
+                                    }
+                                }
+                            }
+
+                            @JavascriptInterface
+                            fun navigateMalluMvPlay(url: String) {
+                                runOnUiThread {
+                                    val path = runCatching { Uri.parse(url).path.orEmpty() }.getOrDefault("")
+                                    if (!pendingMalluMvPlay.get() || !isMalluMvPage(url) || !path.startsWith("/internal/")) {
+                                        pendingMalluMvPlay.set(false)
+                                        Toast.makeText(browserContext, "This movie's Drive route is invalid.", Toast.LENGTH_LONG).show()
+                                    } else browserView?.loadUrl(url)
+                                }
+                            }
+
+                            @JavascriptInterface
+                            fun openMalluMvDriveServer(url: String) {
+                                runOnUiThread {
+                                    val uri = runCatching { Uri.parse(url) }.getOrNull()
+                                    val host = uri?.host?.lowercase().orEmpty()
+                                    val path = uri?.path.orEmpty()
+                                    if (!pendingMalluMvPlay.get() || host !in setOf("new10.gdflix.io", "new11.gdflix.io") || !path.startsWith("/file/")) {
+                                        pendingMalluMvPlay.set(false)
+                                        Toast.makeText(browserContext, "This movie's Direct Drive link is invalid.", Toast.LENGTH_LONG).show()
+                                    } else {
+                                        val fileId = path.substringAfterLast('/').takeIf { it.isNotBlank() }
+                                        if (fileId == null) {
+                                            pendingMalluMvPlay.set(false)
+                                            Toast.makeText(browserContext, "Drive file ID is missing.", Toast.LENGTH_LONG).show()
+                                        } else {
+                                            val wfile = Uri.Builder().scheme("https").authority("new11.gdflix.io").appendPath("wfile").appendPath(fileId).appendQueryParameter("type", "1").build().toString()
+                                            browserView?.loadUrl(wfile)
+                                        }
+                                    }
+                                }
+                            }
+
+                            @JavascriptInterface
+                            fun finishMalluMvPlay(message: String) {
+                                runOnUiThread {
+                                    pendingMalluMvPlay.set(false)
+                                    if (message.isNotBlank()) Toast.makeText(browserContext, message, Toast.LENGTH_LONG).show()
+                                }
+                            }
+
+                            @JavascriptInterface
                             fun playDirectMedia(url: String) {
                                 runOnUiThread {
+                                    pendingMalluMvPlay.set(false)
                                     val error = directMediaPlayerUrlError(url)
                                     if (error != null) Toast.makeText(browserContext, error, Toast.LENGTH_LONG).show()
                                     else if (!openDirectMediaPlayer(browserContext, url, urlText, android.webkit.WebSettings.getDefaultUserAgent(browserContext))) {
