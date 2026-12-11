@@ -3624,7 +3624,7 @@ private const val MOVIE_COLLECTION_POSTER_HOOK = """
     window.__kteleMovieCollectionPosterHook = true;
     function isReleaseLink(a) {
         var text = (a.innerText || a.textContent || "").replace(/\s+/g, " ").trim();
-        return /\[(?:HDRip|WEB[- ]?DL|BluRay|4K|2160p|1080p|720p)\]/i.test(text);
+        return /\[(?:HDRip|WEB[- ]?DL|BluRay|4K|2160p|1080p|720p)\]/i.test(text) || (/\b(?:TRUE\s+)?(?:WEB[- ]?DL|HDRip|BluRay)\b/i.test(text) && /\b(?:4K|2160p|1080p|720p)\b/i.test(text));
     }
     function qualityRank(text) {
         text = String(text || "").toLowerCase();
@@ -3660,6 +3660,8 @@ private const val MOVIE_COLLECTION_POSTER_HOOK = """
                 return /fastest server|fast download|fastest download/.test(label);
             });
             var fastUrl = fastNode ? fastNode.href : "";
+            var internalNode = Array.from(doc.querySelectorAll('a[href*="/internal/"]')).sort(function(a,b) { return qualityRank((b.innerText || b.textContent || "")) - qualityRank((a.innerText || a.textContent || "")); })[0];
+            var internalUrl = internalNode ? internalNode.href : "";
             var ogImage = doc.querySelector('meta[property="og:image"]');
             var poster = ogImage && ogImage.content ? ogImage.content : "";
             var titleNode = doc.querySelector('meta[property="og:title"]') || doc.querySelector("h1,h2");
@@ -3676,7 +3678,21 @@ private const val MOVIE_COLLECTION_POSTER_HOOK = """
             var embedded = html.match(/magnet:\?[^"'<>\s]+/ig) || [];
             embedded.forEach(function(value) { add(value, title); });
             magnets.sort(function(a, b) { return b.rank - a.rank; });
-            return {title:title,poster:poster,magnets:magnets,fastUrl:fastUrl};
+            var result = {title:title,poster:poster,magnets:magnets,fastUrl:fastUrl};
+            if (fastUrl || !internalUrl) return result;
+            return fetch(internalUrl, {credentials:"include"}).then(function(response) {
+                if (!response.ok) return result;
+                return response.text();
+            }).then(function(internalHtml) {
+                if (typeof internalHtml !== "string") return result;
+                var internalDoc = new DOMParser().parseFromString(internalHtml, "text/html");
+                var internalFast = Array.from(internalDoc.querySelectorAll("a[href]")).find(function(a) {
+                    var label = (a.innerText || a.textContent || a.getAttribute("aria-label") || "").replace(/\s+/g, " ").toLowerCase();
+                    return /fastest server|fast download|fastest download/.test(label);
+                });
+                if (internalFast) result.fastUrl = internalFast.href;
+                return result;
+            }).catch(function() { return result; });
         });
     }
     var context = (window.location.href + " " + (document.title || "") + " " + ((document.querySelector(".ipsBreadcrumb,[aria-label*=breadcrumb],.breadcrumb,h1") || {}).innerText || "") + " " + ((document.body && document.body.innerText) || "").slice(0, 1500)).replace(/[-_]/g, " ").toLowerCase();
