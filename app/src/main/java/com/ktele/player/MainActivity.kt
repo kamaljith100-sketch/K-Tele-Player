@@ -2223,7 +2223,6 @@ class TdFileDataSource(
     private val fileId: Int,
     private val fileSize: Long
 ) : BaseDataSource(true) {
-
     private var currentUri: Uri? = null
     private var position = 0L
     private var windowStart = 0L
@@ -2233,139 +2232,98 @@ class TdFileDataSource(
     override fun open(dataSpec: DataSpec): Long {
         currentUri = dataSpec.uri
         transferInitializing(dataSpec)
-
-        position = dataSpec.position
+        position = dataSpec.position.coerceAtLeast(0L)
         windowStart = position
         windowEnd = position
         isOpen = true
-
         transferStarted(dataSpec)
-
         val remaining = maxOf(0L, fileSize - position)
-
-        return if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
-            minOf(dataSpec.length, remaining)
-        } else {
-            remaining
-        }
+        return if (dataSpec.length != C.LENGTH_UNSET.toLong()) minOf(dataSpec.length, remaining) else remaining
     }
 
-    override fun read(
-        buffer: ByteArray,
-        offset: Int,
-        length: Int
-    ): Int {
-        if (length == 0) {
-            return 0
-        }
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        if (length == 0) return 0
+        if (position >= fileSize) return C.RESULT_END_OF_INPUT
+        return synchronized(lockForFile(fileId)) {
+            val requested = minOf(length.toLong(), TELEGRAM_STREAM_READ_BYTES, fileSize - position)
+            val chunkStart = if (position < TELEGRAM_STREAM_INITIAL_CHUNK_BYTES) {
+                0L
+            } else {
+                TELEGRAM_STREAM_INITIAL_CHUNK_BYTES +
+                    ((position - TELEGRAM_STREAM_INITIAL_CHUNK_BYTES) / TELEGRAM_STREAM_CHUNK_BYTES) * TELEGRAM_STREAM_CHUNK_BYTES
+            }
+            val chunkSize = if (chunkStart == 0L) TELEGRAM_STREAM_INITIAL_CHUNK_BYTES else TELEGRAM_STREAM_CHUNK_BYTES
+            val chunkEnd = minOf(fileSize, chunkStart + chunkSize)
 
-        if (position >= fileSize) {
-            return C.RESULT_END_OF_INPUT
-        }
+            if (position < windowStart || position >= windowEnd) {
+                val download = TdApi.DownloadFile()
+                download.fileId = fileId
+                download.priority = 32
+                download.offset = chunkStart
+                download.limit = chunkEnd - chunkStart
+                download.synchronous = false
+                val started = fetch(download)
+                if (started == null) throw IOException("Could not start Telegram file download")
+                if (started is TdApi.Error) throw IOException("Telegram: ${started.message}")
 
-        val requested = minOf(
-            length.toLong(),
-            TELEGRAM_STREAM_READ_BYTES,
-            fileSize - position
-        )
-
-        val chunkStart = if (position < TELEGRAM_STREAM_INITIAL_CHUNK_BYTES) {
-            0L
-        } else {
-            TELEGRAM_STREAM_INITIAL_CHUNK_BYTES +
-                (
-                    (position - TELEGRAM_STREAM_INITIAL_CHUNK_BYTES) /
-                        TELEGRAM_STREAM_CHUNK_BYTES
-                ) * TELEGRAM_STREAM_CHUNK_BYTES
-        }
-        val chunkSize = if (chunkStart == 0L) {
-            TELEGRAM_STREAM_INITIAL_CHUNK_BYTES
-        } else {
-            TELEGRAM_STREAM_CHUNK_BYTES
-        }
-        val chunkEnd = minOf(
-            fileSize,
-            chunkStart + chunkSize
-        )
-
-        if (position < windowStart || position >= windowEnd) {
-            val download = TdApi.DownloadFile()
-
-            download.fileId = fileId
-            download.priority = 32
-            download.offset = chunkStart
-            download.limit = chunkEnd - chunkStart
-            download.synchronous = true
-
-            val result = fetch(download)
-
-            if (result == null) {
-                throw IOException("Telegram stream chunk timeout")
+                val requiredBytes = chunkEnd - chunkStart
+                val deadline = SystemClock.elapsedRealtime() + TELEGRAM_RANGE_TIMEOUT_MS
+                while (true) {
+                    val progress = fetch(TdApi.GetFileDownloadedPrefixSize(fileId, chunkStart))
+                    if (progress is TdApi.FileDownloadedPrefixSize && progress.size >= requiredBytes) break
+                    if (progress is TdApi.Error) throw IOException("Telegram: ${progress.message}")
+                    if (SystemClock.elapsedRealtime() >= deadline) {
+                        throw IOException("Timed out waiting for Telegram bytes at offset $chunkStart")
+                    }
+                    try {
+                        Thread.sleep(100L)
+                    } catch (e: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        throw IOException("Telegram file read was interrupted", e)
+                    }
+                }
+                windowStart = chunkStart
+                windowEnd = chunkEnd
             }
 
-            if (result is TdApi.Error) {
-                throw IOException("Telegram: ${result.message}")
-            }
-
-            windowStart = chunkStart
-            windowEnd = chunkEnd
-        }
-
-        val want = minOf(requested, windowEnd - position)
-        if (want <= 0L) {
-            throw IOException("No stream data available at offset $position")
-        }
-
-        val readPart = TdApi.ReadFilePart()
-
-        readPart.fileId = fileId
-        readPart.offset = position
-        readPart.count = want
-
-        val result = fetch(readPart)
-
-        if (result is TdApi.Data) {
-            val data = result.data
-
-            if (data.isEmpty()) {
-                throw IOException("Empty data from Telegram")
-            }
-
-            System.arraycopy(
-                data,
-                0,
-                buffer,
-                offset,
+            val want = minOf(requested, windowEnd - position)
+            if (want <= 0L) throw IOException("No Telegram stream data available at offset $position")
+            val readPart = TdApi.ReadFilePart()
+            readPart.fileId = fileId
+            readPart.offset = position
+            readPart.count = want
+            val result = fetch(readPart)
+            if (result is TdApi.Data) {
+                val data = result.data
+                if (data.isEmpty()) throw IOException("Telegram returned an empty file part")
+                System.arraycopy(data, 0, buffer, offset, data.size)
+                position += data.size
+                bytesTransferred(data.size)
                 data.size
-            )
-
-            position += data.size
-            bytesTransferred(data.size)
-
-            return data.size
+            } else if (result is TdApi.Error) {
+                throw IOException("Telegram: ${result.message}")
+            } else {
+                throw IOException("Could not read Telegram file part")
+            }
         }
-
-        if (result is TdApi.Error) {
-            throw IOException("Telegram: ${result.message}")
-        }
-
-        throw IOException("Could not read file")
     }
 
-    override fun getUri(): Uri? {
-        return currentUri
-    }
+    override fun getUri(): Uri? = currentUri
 
     override fun close() {
         if (isOpen) {
             isOpen = false
             transferEnded()
         }
-
         currentUri = null
     }
-}
 
+    private companion object {
+        const val TELEGRAM_RANGE_TIMEOUT_MS = 120_000L
+        private val fileLocks = HashMap<Int, Any>()
+        fun lockForFile(id: Int): Any = synchronized(fileLocks) { fileLocks.getOrPut(id) { Any() } }
+    }
+}
 
 class TorrentDataSource(
     private val torrent: Torrent,
@@ -5351,12 +5309,6 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun PlayerScreen(item: VideoItem) {
-        // Telegram files use the direct TDLib-backed Media3 source. Keep the local VLC bridge for torrents only.
-        if (item.torrent == null) {
-            ExoPlayerScreen(item)
-            return
-        }
-
         val context = LocalContext.current
         LaunchedEffect(item.localPath, item.torrent, item.fileId) {
             val host = context as? Activity
