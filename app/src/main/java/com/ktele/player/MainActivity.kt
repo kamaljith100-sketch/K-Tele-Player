@@ -3380,11 +3380,6 @@ private fun isMalluMvPage(rawUrl: String): Boolean {
     return host == "mallumv.study" || host.endsWith(".mallumv.study")
 }
 
-private fun isGdflixPage(rawUrl: String): Boolean {
-    val host = runCatching { Uri.parse(rawUrl).host?.lowercase().orEmpty() }.getOrDefault("")
-    return host == "new10.gdflix.io" || host == "new11.gdflix.io"
-}
-
 private fun hasBlockedAdPath(rawUrl: String): Boolean = BLOCKED_AD_PATH_MARKERS.any { rawUrl.lowercase().contains(it) }
 
 private fun isBlockedAdNavigation(rawUrl: String, userSelectedMainFrameLink: Boolean): Boolean {
@@ -3538,9 +3533,31 @@ private const val AD_CLEANUP_HOOK = """
         });
     }
 
+    function removeOpenEyeAdButtons(root) {
+        if (!root || !root.querySelectorAll) return;
+        root.querySelectorAll('a, button, [role="button"], div').forEach(function(node) {
+            var text = String(node.innerText || node.textContent || "").trim().toLowerCase().replace(/\s+/g, " ");
+            if (text !== "open 👀" && text !== "open 👀️") return;
+            var style = window.getComputedStyle(node);
+            var floating = (style.position === "fixed" || style.position === "absolute") && Number(style.zIndex || 0) > 5;
+            var link = node.tagName === "A" ? node : node.querySelector("a[href]");
+            var external = false;
+            try { external = !!link && new URL(link.href, window.location.href).origin !== window.location.origin; } catch (_) {}
+            if (!floating && !external) return;
+            var target = node;
+            for (var depth = 0, parent = node.parentElement; parent && depth < 3; depth++, parent = parent.parentElement) {
+                var parentStyle = window.getComputedStyle(parent);
+                var parentRect = parent.getBoundingClientRect();
+                if ((parentStyle.position === "fixed" || parentStyle.position === "absolute") && Number(parentStyle.zIndex || 0) > 5 && parentRect.width < window.innerWidth * 0.8 && parentRect.height < 180) target = parent;
+            }
+            target.style.setProperty("display", "none", "important");
+        });
+    }
+
     function cleanAds(root) {
         if (!root || !root.querySelectorAll) return;
         removeFakeNotificationPrompts(root);
+        removeOpenEyeAdButtons(root);
         hideIfAd(root);
         root.querySelectorAll('iframe, ins, img, video, script, [id], [class], [style]').forEach(hideIfAd);
         removeAdLabeledSections(root);
@@ -3577,82 +3594,6 @@ private const val POPUP_BLOCKER_HOOK = """
 })();
 """
 
-private const val MALLUMV_MOVIE_LIST_PLAY_HOOK = """
-(function() {
-    if (window.__kteleMalluMvMovieListPlayInstalled) return;
-    window.__kteleMalluMvMovieListPlayInstalled = true;
-    function makeButton(anchor, card) {
-        if (!anchor || anchor.getAttribute("data-k-universe-drive-play") === "1") return;
-        anchor.setAttribute("data-k-universe-drive-play", "1");
-        var title = (card.innerText || card.textContent || "Movie").replace(/\s+/g, " ").replace(/\bDownload\b/ig, "").replace(/^\s*[»›-]\s*/, "").trim();
-        var button = document.createElement("button");
-        button.type = "button";
-        button.style.cssText = "display:flex;align-items:center;justify-content:center;gap:9px;width:100%;min-height:48px;margin:8px 0 14px;padding:9px 14px;border:1px solid rgba(81,220,255,.6);border-radius:14px;background:linear-gradient(100deg,#08b9dc,#1678db 60%,#7d43d8);color:#fff;font-weight:800;font-size:14px;cursor:pointer";
-        var logo = document.createElement("img");
-        logo.alt = "K Universe";
-        logo.style.cssText = "width:28px;height:28px;object-fit:contain;border-radius:6px;background:#fff;padding:2px";
-        try { logo.src = window.KTeleBrowserUi.getKUniverseLogoDataUrl(); } catch (error) {}
-        var label = document.createElement("span");
-        label.textContent = "K UNIVERSE · PLAY";
-        button.appendChild(logo); button.appendChild(label);
-        button.addEventListener("click", function(event) {
-            event.preventDefault(); event.stopPropagation();
-            var bridge = window.KTeleTorrent;
-            if (bridge && typeof bridge.startMalluMvPlay === "function") bridge.startMalluMvPlay(anchor.href, title);
-        });
-        card.insertAdjacentElement("afterend", button);
-    }
-    function scan() {
-        document.querySelectorAll('a[href*="/movie/"]').forEach(function(anchor) {
-            if (anchor.getAttribute("data-k-universe-drive-play") === "1") return;
-            var card = anchor.closest("p.home, article, li, .movie-card, .movie-item") || anchor.parentElement;
-            if (card) makeButton(anchor, card);
-        });
-    }
-    scan();
-    if (window.MutationObserver && document.body) new MutationObserver(scan).observe(document.body, {childList:true,subtree:true});
-})();
-"""
-
-private const val MALLUMV_FIND_RELEASE_HOOK = """
-(function() {
-    var bridge = window.KTeleTorrent;
-    var release = document.querySelector('a.mv-download-link[href*="/internal/"], a[href*="/internal/"]');
-    if (release && bridge && bridge.navigateMalluMvPlay) bridge.navigateMalluMvPlay(release.href);
-    else if (bridge && bridge.finishMalluMvPlay) bridge.finishMalluMvPlay("No release link was found for this movie.");
-})();
-"""
-
-private const val MALLUMV_FIND_DRIVE_HOOK = """
-(function() {
-    var bridge = window.KTeleTorrent;
-    var direct = Array.from(document.querySelectorAll('a[href]')).find(function(a) {
-        return /drive\.usercontent\.google\.com\/download|drive\.google\.com\/uc/i.test(a.href);
-    });
-    if (direct && bridge && bridge.playDirectMedia) { bridge.playDirectMedia(direct.href); return; }
-    var drive = document.querySelector('a.download-button.download-drive[href], a[href*="gdflix.io/file/"]');
-    if (drive && bridge && bridge.openMalluMvDriveServer) bridge.openMalluMvDriveServer(drive.href);
-    else if (bridge && bridge.finishMalluMvPlay) bridge.finishMalluMvPlay("No Direct Drive server link was found for this movie.");
-})();
-"""
-
-private const val GDFLIX_DIRECT_PLAY_HOOK = """
-(function() {
-    var bridge = window.KTeleTorrent;
-    var link = document.querySelector('a[download][href]');
-    if (!link || !bridge || !bridge.playDirectMedia) {
-        if (bridge && bridge.finishMalluMvPlay) bridge.finishMalluMvPlay("Direct Drive video link is unavailable.");
-        return;
-    }
-    var url = link.href;
-    if (!/\.(mkv|mp4|m4v|webm|mov|avi|ts)(?:$|[?#])/i.test(url)) {
-        if (bridge.finishMalluMvPlay) bridge.finishMalluMvPlay("Direct Drive did not provide a playable video file.");
-        return;
-    }
-    bridge.playDirectMedia(url);
-})();
-"""
-
 private const val MOVIE_COLLECTION_POSTER_HOOK = """
 (function() {
     if (window.__kteleMovieCollectionPosterHook) return;
@@ -3678,6 +3619,8 @@ private const val MOVIE_COLLECTION_POSTER_HOOK = """
             var titleNode = doc.querySelector('meta[property="og:title"]') || doc.querySelector("h1,h2");
             var title = titleNode ? (titleNode.content || titleNode.innerText || titleNode.textContent || "") : "";
             title = String(title).replace(/\s+/g, " ").trim();
+            var descriptionNode = doc.querySelector('meta[property="og:description"]') || doc.querySelector('meta[name="description"]');
+            var description = descriptionNode ? String(descriptionNode.content || "").replace(/\s+/g, " ").trim() : "";
             var og = doc.querySelector('meta[property="og:image"]');
             var poster = og && og.content ? og.content : "";
             if (!poster) {
@@ -3714,12 +3657,13 @@ private const val MOVIE_COLLECTION_POSTER_HOOK = """
                 return relevant ? {href:href,label:label,kind:kind,score:score,value:value} : null;
             }).filter(Boolean);
             var magnets = candidates.filter(function(item) { return item.kind === "magnet"; });
-            var selected = magnets.find(function(item) { return /\b1080p\b/i.test(item.value); });
+            magnets.sort(function(a, b) { return b.score - a.score; });
+            var selected = magnets[0] || null;
             if (!selected) {
-                candidates.sort(function(a, b) { return b.score - a.score || (a.kind === "magnet" ? -1 : 0) - (b.kind === "magnet" ? -1 : 0); });
+                candidates.sort(function(a, b) { return b.score - a.score; });
                 selected = candidates[0] || (fslHref ? {href:fslHref,kind:"server",score:0} : null);
             }
-            var result = {title:title,poster:poster,fsl:fslHref,playUrl:selected ? selected.href : "",playKind:selected ? selected.kind : ""};
+            var result = {title:title,description:description,poster:poster,fsl:fslHref,playUrl:selected ? selected.href : "",playKind:selected ? selected.kind : ""};
             cache[href] = result;
             return result;
         }).catch(function() { var empty = {title:"",poster:"",fsl:""}; cache[href] = empty; return empty; });
@@ -3730,7 +3674,7 @@ private const val MOVIE_COLLECTION_POSTER_HOOK = """
         var categoryContext = (window.location.href + " " + (document.title || "") + " " + ((document.querySelector(".ipsBreadcrumb,[aria-label*=breadcrumb],.breadcrumb,h1") || {}).innerText || "")).replace(/[-_]/g, " ").toLowerCase();
         var supportedLanguage = /\b(?:malayalam|tamil|hindi|english|telugu|kannada)\b/i.test(categoryContext);
         var categoryReleaseCount = Array.from(document.querySelectorAll("a[href]")).filter(isReleaseLink).length;
-        if (!supportedLanguage || bodyText.indexOf("movie collection") < 0 || categoryReleaseCount < 2) return;
+        if (!supportedLanguage || categoryReleaseCount < 2) return;
         Array.from(document.querySelectorAll("a[href]")).forEach(function(anchor) {
             if (anchor.getAttribute("data-k-universe-poster") === "1" || !isReleaseLink(anchor)) return;
             var href = anchor.href;
@@ -3739,7 +3683,9 @@ private const val MOVIE_COLLECTION_POSTER_HOOK = """
             seen[href] = true;
             var rawLabel = (anchor.innerText || anchor.textContent || "").replace(/\s+/g, " ").trim();
             var qualityMatch = rawLabel.match(/\[(?:HDRip|WEB[- ]?DL|BluRay|4K|2160p|1080p|720p)\]/i);
-            var fallbackTitle = cleanLabel(rawLabel) || "Movie";
+            var detailStart = rawLabel.search(/\b(?:TRUE\s+)?(?:WEB[- ]?DL|HDRip|BluRay|2160p|1080p|720p|4K)\b/i);
+            var fallbackTitle = (detailStart > 0 ? rawLabel.slice(0, detailStart) : cleanLabel(rawLabel)).trim() || "Movie";
+            var fallbackDetails = detailStart > 0 ? rawLabel.slice(detailStart).trim() : "";
             anchor.setAttribute("data-k-universe-poster", "1");
             anchor.style.cssText = "display:flex!important;flex-direction:column!important;gap:8px!important;width:100%!important;box-sizing:border-box!important;padding:9px!important;margin:8px 0!important;border:1px solid rgba(118,190,255,.25)!important;border-radius:16px!important;background:linear-gradient(155deg,#172338,#101725 75%)!important;color:#fff!important;text-decoration:none!important;box-shadow:0 12px 26px rgba(0,0,0,.36)!important";
             anchor.textContent = "";
@@ -3752,6 +3698,10 @@ private const val MOVIE_COLLECTION_POSTER_HOOK = """
             title.style.cssText = "padding:2px 3px;color:#fff;font-size:16px;font-weight:800;line-height:1.35";
             title.textContent = fallbackTitle;
             anchor.appendChild(title);
+            var details = document.createElement("div");
+            details.style.cssText = "padding:0 3px 5px;color:#b9c4d4;font-size:12px;font-weight:500;line-height:1.4;max-height:76px;overflow:hidden";
+            details.textContent = fallbackDetails;
+            anchor.appendChild(details);
             if (qualityMatch) {
                 var badge = document.createElement("span");
                 badge.textContent = qualityMatch[0].replace(/[\[\]]/g, "").toUpperCase();
@@ -3791,6 +3741,7 @@ private const val MOVIE_COLLECTION_POSTER_HOOK = """
                     try { poster.src = new URL(detail.poster, href).href; } catch (error) { poster.src = detail.poster; }
                 }
                 if (detail.title) title.textContent = cleanLabel(detail.title) || fallbackTitle;
+                if (detail.description) details.textContent = detail.description.slice(0, 280);
                 if (detail.fsl) playButton.setAttribute("data-fsl-url", new URL(detail.fsl, href).href);
                 if (detail.playUrl) {
                     playButton.setAttribute("data-play-url", /^magnet:/i.test(detail.playUrl) ? detail.playUrl : new URL(detail.playUrl, href).href);
@@ -9400,7 +9351,6 @@ class MainActivity : ComponentActivity() {
             mutableStateOf(loadCompletedDirectMediaDownloads(browserContext))
         }
         var browserView by remember { mutableStateOf<WebView?>(null) }
-        val pendingMalluMvPlay = remember(initialUrl) { java.util.concurrent.atomic.AtomicBoolean(false) }
         val kUniverseLogoDataUrl = remember(browserContext) {
             runCatching {
                 val bytes = browserContext.resources.openRawResource(R.drawable.k_universe_emblem).use { it.readBytes() }
@@ -10050,67 +10000,8 @@ class MainActivity : ComponentActivity() {
                             }
 
                             @JavascriptInterface
-                            fun startMalluMvPlay(movieUrl: String, title: String) {
-                                runOnUiThread {
-                                    val path = runCatching { Uri.parse(movieUrl).path.orEmpty() }.getOrDefault("")
-                                    if (!isMalluMvPage(movieUrl) || !path.startsWith("/movie/")) {
-                                        Toast.makeText(browserContext, "Movie link is not a MalluMV page.", Toast.LENGTH_LONG).show()
-                                    } else {
-                                        pendingMalluMvPlay.set(true)
-                                        mediaOnlySiteRequestMode.set(true)
-                                        if (browserView == null) {
-                                            pendingMalluMvPlay.set(false)
-                                            Toast.makeText(browserContext, "Browser is not ready.", Toast.LENGTH_LONG).show()
-                                        } else browserView?.loadUrl(movieUrl)
-                                    }
-                                }
-                            }
-
-                            @JavascriptInterface
-                            fun navigateMalluMvPlay(url: String) {
-                                runOnUiThread {
-                                    val path = runCatching { Uri.parse(url).path.orEmpty() }.getOrDefault("")
-                                    if (!pendingMalluMvPlay.get() || !isMalluMvPage(url) || !path.startsWith("/internal/")) {
-                                        pendingMalluMvPlay.set(false)
-                                        Toast.makeText(browserContext, "This movie's Drive route is invalid.", Toast.LENGTH_LONG).show()
-                                    } else browserView?.loadUrl(url)
-                                }
-                            }
-
-                            @JavascriptInterface
-                            fun openMalluMvDriveServer(url: String) {
-                                runOnUiThread {
-                                    val uri = runCatching { Uri.parse(url) }.getOrNull()
-                                    val host = uri?.host?.lowercase().orEmpty()
-                                    val path = uri?.path.orEmpty()
-                                    if (!pendingMalluMvPlay.get() || host !in setOf("new10.gdflix.io", "new11.gdflix.io") || !path.startsWith("/file/")) {
-                                        pendingMalluMvPlay.set(false)
-                                        Toast.makeText(browserContext, "This movie's Direct Drive link is invalid.", Toast.LENGTH_LONG).show()
-                                    } else {
-                                        val fileId = path.substringAfterLast('/').takeIf { it.isNotBlank() }
-                                        if (fileId == null) {
-                                            pendingMalluMvPlay.set(false)
-                                            Toast.makeText(browserContext, "Drive file ID is missing.", Toast.LENGTH_LONG).show()
-                                        } else {
-                                            val wfile = Uri.Builder().scheme("https").authority("new11.gdflix.io").appendPath("wfile").appendPath(fileId).appendQueryParameter("type", "1").build().toString()
-                                            browserView?.loadUrl(wfile)
-                                        }
-                                    }
-                                }
-                            }
-
-                            @JavascriptInterface
-                            fun finishMalluMvPlay(message: String) {
-                                runOnUiThread {
-                                    pendingMalluMvPlay.set(false)
-                                    if (message.isNotBlank()) Toast.makeText(browserContext, message, Toast.LENGTH_LONG).show()
-                                }
-                            }
-
-                            @JavascriptInterface
                             fun playDirectMedia(url: String) {
                                 runOnUiThread {
-                                    pendingMalluMvPlay.set(false)
                                     val error = directMediaPlayerUrlError(url)
                                     if (error != null) Toast.makeText(browserContext, error, Toast.LENGTH_LONG).show()
                                     else if (!openDirectMediaPlayer(browserContext, url, urlText, android.webkit.WebSettings.getDefaultUserAgent(browserContext))) {
@@ -10399,8 +10290,8 @@ class MainActivity : ComponentActivity() {
                                     view.evaluateJavascript(PROMOTIONAL_LANDING_BLOCK_HOOK, null)
 
                                     if (linksPhotosOnly && mediaOnlySiteSession) applyLinksPhotosOnly(view)
-                                    if (!isAutoEmbedUrl(url)) view.evaluateJavascript(AD_CLEANUP_HOOK, null)
                                 }
+                                if (!isAutoEmbedUrl(url)) view.evaluateJavascript(AD_CLEANUP_HOOK, null)
                                 view.evaluateJavascript("""
                                     (function() {
                                         if (window.__kteleSameWindowNavigation) return;
