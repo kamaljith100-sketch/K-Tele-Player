@@ -3375,6 +3375,11 @@ private fun isBlockedAdHost(rawUrl: String): Boolean {
     return adSubdomain || BLOCKED_AD_HOST_MARKERS.any { host == it || host.endsWith(".$it") }
 }
 
+private fun isMalluMvPage(rawUrl: String): Boolean {
+    val host = runCatching { Uri.parse(rawUrl).host?.lowercase().orEmpty() }.getOrDefault("")
+    return host == "mallumv.study" || host.endsWith(".mallumv.study")
+}
+
 private fun hasBlockedAdPath(rawUrl: String): Boolean = BLOCKED_AD_PATH_MARKERS.any { rawUrl.lowercase().contains(it) }
 
 private fun isBlockedAdNavigation(rawUrl: String, userSelectedMainFrameLink: Boolean): Boolean {
@@ -4122,7 +4127,7 @@ private const val MUSIC_BRANDING_HOOK = """
       window.__kteleKUniverseBrandingInstalled = true;
 
       var logoUrl = 'file:///android_res/drawable/k_universe_emblem.png';
-      var brandPattern = /k[-\s]?universe/i;
+      var brandPattern = /k[-\s]?universe|mallumv[.]study/i;
 
       function addEmblem(element) {
           if (!element || element.nodeType !== 1) return;
@@ -4143,17 +4148,27 @@ private const val MUSIC_BRANDING_HOOK = """
           var node;
           var parents = [];
           while ((node = walker.nextNode())) {
-              if (!node.nodeValue || !brandPattern.test(node.nodeValue)) continue;
-              if (node.parentElement) parents.push(node.parentElement);
+              if (!node.nodeValue) continue;
+              if (/mallumv[.]study/i.test(node.nodeValue)) {
+                  node.nodeValue = node.nodeValue.replace(/(?:www[.]?)?mallumv[.]study/ig, "K Universe");
+                  if (node.parentElement) parents.push(node.parentElement);
+              } else if (brandPattern.test(node.nodeValue) && node.parentElement) {
+                  parents.push(node.parentElement);
+              }
           }
           parents.forEach(addEmblem);
           document.querySelectorAll('[alt], [title], [aria-label]').forEach(function(element) {
+              ['alt', 'title', 'aria-label'].forEach(function(name) {
+                  var value = element.getAttribute(name);
+                  if (value && /mallumv[.]study/i.test(value)) element.setAttribute(name, value.replace(/(?:www[.]?)?mallumv[.]study/ig, "K Universe"));
+              });
               var value = [element.getAttribute('alt'), element.getAttribute('title'), element.getAttribute('aria-label')].join(' ');
               if (brandPattern.test(value) && element.parentElement) addEmblem(element.parentElement);
           });
       }
 
       function install() {
+          document.title = (document.title || "").replace(/(?:www[.]?)?mallumv[.]study/ig, "K Universe");
           applyBranding(document.documentElement);
           if (!document.head || document.getElementById('__kteleKUniverseBrandStyle')) return;
           var style = document.createElement('style');
@@ -8623,6 +8638,7 @@ class MainActivity : ComponentActivity() {
                                                if (!isAutoEmbedUrl(url)) {
                                                     view.evaluateJavascript(AD_CLEANUP_HOOK, null)
                                                 }
+                                 if (isMalluMvPage(url)) view.evaluateJavascript(K_UNIVERSE_BRANDING_HOOK, null)
                                  if (isAutoEmbedUrl(url)) {
                                      view.evaluateJavascript(AUTOEMBED_START_WATCHING_HOOK, null)
                                       view.evaluateJavascript(K_UNIVERSE_BRANDING_HOOK, null)
@@ -10233,6 +10249,7 @@ class MainActivity : ComponentActivity() {
                                         window.open = function() { return null; };
                                     })();
                                 """.trimIndent(), null)
+                                if (isMalluMvPage(url)) view.evaluateJavascript(K_UNIVERSE_BRANDING_HOOK, null)
                                 if (isAutoEmbedUrl(url)) {
                                     view.evaluateJavascript(AUTOEMBED_START_WATCHING_HOOK, null)
                                       view.evaluateJavascript(K_UNIVERSE_BRANDING_HOOK, null)
