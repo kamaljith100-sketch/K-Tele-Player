@@ -4945,7 +4945,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun clickTelegramBotAction(action: TelegramBotAction, botChatId: Long?, isMagicMovies: Boolean) {
-        val autoLeaveAfterJoin = botChatId != null &&
+        val autoLeaveAfterJoin = isUpdatesChannelRequestAction(action) &&
+            botChatId != null &&
             action.chatId == botChatId &&
             (botChatId == starmaxBotChatId || botChatId == magicMoviesBotChatId)
         if (action.url != null) {
