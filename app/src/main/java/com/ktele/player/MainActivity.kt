@@ -4752,19 +4752,49 @@ class MainActivity : ComponentActivity() {
                     runOnUiThread {
                         if (replyText.isNotBlank()) starmaxBotMessages = (starmaxBotMessages + "Bot: " + replyText).takeLast(80)
                         if (video != null) starmaxBotVideos = (starmaxBotVideos + video).distinctBy { it.messageId }.takeLast(60)
-                        if (actions.isNotEmpty()) starmaxBotActions = (starmaxBotActions + actions).distinctBy { "${it.chatId}:${it.messageId}:${it.title}" }.takeLast(120)
+                        if (actions.isNotEmpty()) starmaxBotActions = mergeBotActions(starmaxBotActions, actions, isMagicMovies = false)
                         starmaxBotBusy = false
                     }
                 } else {
                     runOnUiThread {
                         if (replyText.isNotBlank()) magicMoviesBotMessages = (magicMoviesBotMessages + "Bot: " + replyText).takeLast(80)
                         if (video != null) magicMoviesBotVideos = (magicMoviesBotVideos + video).distinctBy { it.messageId }.takeLast(60)
-                        if (actions.isNotEmpty()) magicMoviesBotActions = (magicMoviesBotActions + actions).distinctBy { "${it.chatId}:${it.messageId}:${it.title}" }.takeLast(120)
+                        if (actions.isNotEmpty()) magicMoviesBotActions = mergeBotActions(magicMoviesBotActions, actions, isMagicMovies = true)
                         magicMoviesBotBusy = false
                     }
                 }
             }
         }
+    }
+
+    private fun isUpdatesChannelRequestAction(action: TelegramBotAction): Boolean =
+        action.title.contains("request to my updates channel", ignoreCase = true)
+
+    private fun mergeBotActions(
+        current: List<TelegramBotAction>,
+        incoming: List<TelegramBotAction>,
+        isMagicMovies: Boolean
+    ): List<TelegramBotAction> {
+        val latestRequest = incoming.lastOrNull { isUpdatesChannelRequestAction(it) }
+        val regularActions = incoming.filterNot { isUpdatesChannelRequestAction(it) }
+        var merged = (current + regularActions)
+            .distinctBy { "${it.chatId}:${it.messageId}:${it.title}" }
+            .takeLast(120)
+        if (latestRequest != null) {
+            merged = (merged.filterNot { isUpdatesChannelRequestAction(it) } + latestRequest).takeLast(120)
+            android.os.Handler(mainLooper).postDelayed({
+                if (isMagicMovies) {
+                    magicMoviesBotActions = magicMoviesBotActions.filterNot {
+                        isUpdatesChannelRequestAction(it) && it.chatId == latestRequest.chatId && it.messageId == latestRequest.messageId
+                    }
+                } else {
+                    starmaxBotActions = starmaxBotActions.filterNot {
+                        isUpdatesChannelRequestAction(it) && it.chatId == latestRequest.chatId && it.messageId == latestRequest.messageId
+                    }
+                }
+            }, 60_000L)
+        }
+        return merged
     }
 
     private fun extractTelegramBotActions(message: TdApi.Message): List<TelegramBotAction> {
