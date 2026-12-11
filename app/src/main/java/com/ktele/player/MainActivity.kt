@@ -2228,6 +2228,37 @@ class TdFileDataSource(
     private var windowStart = 0L
     private var windowEnd = 0L
     private var isOpen = false
+    private val prefetchLock = Any()
+    @Volatile private var prefetchedChunkStart = -1L
+    @Volatile private var prefetchedChunkEnd = -1L
+    @Volatile private var prefetchError: String? = null
+
+    private fun isChunkPrefetched(start: Long, end: Long): Boolean = synchronized(prefetchLock) {
+        prefetchedChunkStart == start && prefetchedChunkEnd == end
+    }
+
+    private fun prefetchChunk(start: Long, end: Long) {
+        synchronized(prefetchLock) {
+            if (prefetchedChunkStart == start && prefetchedChunkEnd == end) return
+            prefetchedChunkStart = start
+            prefetchedChunkEnd = end
+            prefetchError = null
+            Thread({
+                val request = TdApi.DownloadFile().apply {
+                    fileId = this@TdFileDataSource.fileId
+                    priority = 32
+                    offset = start
+                    limit = end - start
+                    synchronous = false
+                }
+                val result = runCatching { fetch(request) }.getOrNull()
+                if (result is TdApi.Error) prefetchError = result.message
+            }, "telegram-vlc-read-ahead").apply {
+                isDaemon = true
+                start()
+            }
+        }
+    }
 
     override fun open(dataSpec: DataSpec): Long {
         currentUri = dataSpec.uri
@@ -2256,15 +2287,18 @@ class TdFileDataSource(
             val chunkEnd = minOf(fileSize, chunkStart + chunkSize)
 
             if (position < windowStart || position >= windowEnd) {
-                val download = TdApi.DownloadFile()
-                download.fileId = fileId
-                download.priority = 32
-                download.offset = chunkStart
-                download.limit = chunkEnd - chunkStart
-                download.synchronous = false
-                val started = fetch(download)
-                if (started == null) throw IOException("Could not start Telegram file download")
-                if (started is TdApi.Error) throw IOException("Telegram: ${started.message}")
+                val alreadyPrefetched = isChunkPrefetched(chunkStart, chunkEnd)
+                if (!alreadyPrefetched) {
+                    val download = TdApi.DownloadFile()
+                    download.fileId = fileId
+                    download.priority = 32
+                    download.offset = chunkStart
+                    download.limit = chunkEnd - chunkStart
+                    download.synchronous = false
+                    val started = fetch(download)
+                    if (started == null) throw IOException("Could not start Telegram file download")
+                    if (started is TdApi.Error) throw IOException("Telegram: ${started.message}")
+                }
 
                 val requiredBytes = chunkEnd - chunkStart
                 val deadline = SystemClock.elapsedRealtime() + TELEGRAM_RANGE_TIMEOUT_MS
@@ -2272,6 +2306,8 @@ class TdFileDataSource(
                     val progress = fetch(TdApi.GetFileDownloadedPrefixSize(fileId, chunkStart))
                     if (progress is TdApi.FileDownloadedPrefixSize && progress.size >= requiredBytes) break
                     if (progress is TdApi.Error) throw IOException("Telegram: ${progress.message}")
+                    val backgroundError = prefetchError
+                    if (alreadyPrefetched && !backgroundError.isNullOrBlank()) throw IOException("Telegram: $backgroundError")
                     if (SystemClock.elapsedRealtime() >= deadline) {
                         throw IOException("Timed out waiting for Telegram bytes at offset $chunkStart")
                     }
@@ -2299,6 +2335,11 @@ class TdFileDataSource(
                 System.arraycopy(data, 0, buffer, offset, data.size)
                 position += data.size
                 bytesTransferred(data.size)
+                val prefetchThreshold = windowStart + (windowEnd - windowStart) * 2L / 3L
+                if (windowEnd < fileSize && position >= prefetchThreshold) {
+                    val nextStart = windowEnd
+                    prefetchChunk(nextStart, minOf(fileSize, nextStart + TELEGRAM_STREAM_CHUNK_BYTES))
+                }
                 data.size
             } else if (result is TdApi.Error) {
                 throw IOException("Telegram: ${result.message}")
