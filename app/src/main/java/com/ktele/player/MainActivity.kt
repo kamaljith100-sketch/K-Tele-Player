@@ -4805,7 +4805,7 @@ class MainActivity : ComponentActivity() {
     private fun setAuthenticationStage(nextStage: String) {
         if (stage == nextStage) return
         stage = nextStage
-        input = ""
+        authInput = ""
         authRequestInFlight = false
         authRequestStage = null
         message = ""
@@ -5258,7 +5258,7 @@ class MainActivity : ComponentActivity() {
                                 result.message.contains("another authorization query", true) ->
                                     "A Telegram login request is already running. Wait a moment, then try again."
                                 result.message.contains("PHONE_CODE_INVALID", true) || result.message.contains("PHONE_CODE_EXPIRED", true) -> {
-                                    input = ""
+                                    authInput = ""
                                     "The Telegram login code is incorrect or expired. Enter the latest code sent by Telegram."
                                 }
                                 else -> result.message.ifBlank { "Telegram login failed. Please try again." }
