@@ -3619,7 +3619,7 @@ private const val MOVIE_COLLECTION_POSTER_HOOK = """
     function buildTiles() {
         var bodyText = ((document.body && document.body.innerText) || "").slice(0, 7000).toLowerCase();
         var categoryContext = (window.location.href + " " + (document.title || "") + " " + ((document.querySelector(".ipsBreadcrumb,[aria-label*=breadcrumb],.breadcrumb,h1") || {}).innerText || "")).replace(/[-_]/g, " ").toLowerCase();
-        var supportedLanguage = /\b(?:malayalam|tamil|hindi|english)\b/i.test(categoryContext);
+        var supportedLanguage = /\b(?:malayalam|tamil|hindi|english|telugu|kannada)\b/i.test(categoryContext);
         var categoryReleaseCount = Array.from(document.querySelectorAll("a[href]")).filter(isReleaseLink).length;
         if (!supportedLanguage || bodyText.indexOf("movie collection") < 0 || categoryReleaseCount < 2) return;
         Array.from(document.querySelectorAll("a[href]")).forEach(function(anchor) {
@@ -3652,12 +3652,20 @@ private const val MOVIE_COLLECTION_POSTER_HOOK = """
             var playButton = document.createElement("button");
             playButton.type = "button";
             playButton.style.cssText = "display:flex;align-items:center;justify-content:center;gap:9px;width:100%;min-height:50px;margin:0 0 10px;padding:10px 14px;border:1px solid rgba(81,220,255,.55);border-radius:15px;background:linear-gradient(100deg,#08b9dc,#1678db 60%,#7d43d8);color:#fff;font-weight:800;font-size:14px;cursor:pointer";
-            var k = document.createElement("span");
-            k.textContent = "K";
-            k.style.cssText = "display:inline-flex;align-items:center;justify-content:center;width:27px;height:27px;border-radius:50%;background:#fff;color:#147dbb;font-size:17px;font-weight:900";
+            var logo = document.createElement("img");
+            logo.alt = "K Universe";
+            logo.style.cssText = "width:30px;height:30px;object-fit:contain;border-radius:7px;background:#fff;padding:2px";
+            try { logo.src = window.KTeleBrowserUi.getKUniverseLogoDataUrl(); } catch (error) {}
+            logo.onerror = function() {
+                logo.style.display = "none";
+                var fallback = document.createElement("span");
+                fallback.textContent = "K";
+                fallback.style.cssText = "display:inline-flex;align-items:center;justify-content:center;width:27px;height:27px;border-radius:50%;background:#fff;color:#147dbb;font-size:17px;font-weight:900";
+                playButton.insertBefore(fallback, playText);
+            };
             var playText = document.createElement("span");
-            playText.textContent = "K-UNIVERSE  ·  PLAY NOW";
-            playButton.appendChild(k); playButton.appendChild(playText);
+            playText.textContent = "K UNIVERSE  ·  PLAY NOW";
+            playButton.appendChild(logo); playButton.appendChild(playText);
             playButton.setAttribute("aria-label", "K-UNIVERSE Play Now - " + fallbackTitle);
             playButton.addEventListener("click", function(event) {
                 event.preventDefault(); event.stopPropagation();
@@ -9268,6 +9276,12 @@ class MainActivity : ComponentActivity() {
             mutableStateOf(loadCompletedDirectMediaDownloads(browserContext))
         }
         var browserView by remember { mutableStateOf<WebView?>(null) }
+        val kUniverseLogoDataUrl = remember(browserContext) {
+            runCatching {
+                val bytes = browserContext.resources.openRawResource(R.drawable.k_universe_emblem).use { it.readBytes() }
+                "data:image/png;base64," + android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+            }.getOrDefault("")
+        }
         fun offerWebMediaActions(rawUrl: String, title: String, contentDisposition: String = "", mimeType: String = "", forcePlay: Boolean = false) {
             val error = directMediaPlayerUrlError(rawUrl)
             if (error != null) {
@@ -9881,6 +9895,8 @@ class MainActivity : ComponentActivity() {
                             fun setMediaPlaying(playing: Boolean) {
                                 runOnUiThread { toolbar.visibility = if (playing) android.view.View.GONE else android.view.View.VISIBLE; webViewForUi.setPadding(0, if (playing) 0 else toolbarTotalHeight, 0, 0) }
                             }
+                            @JavascriptInterface
+                            fun getKUniverseLogoDataUrl(): String = kUniverseLogoDataUrl
                         }, "KTeleBrowserUi")
                         settings.cacheMode = WebSettings.LOAD_DEFAULT
                         settings.userAgentString = settings.userAgentString
