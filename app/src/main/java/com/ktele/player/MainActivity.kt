@@ -3696,7 +3696,30 @@ private const val MOVIE_COLLECTION_POSTER_HOOK = """
                 return label.indexOf("fslv2") >= 0 && label.indexOf("server") >= 0;
             });
             var fslHref = fsl ? (fsl.href || fsl.getAttribute("data-href") || fsl.getAttribute("data-url") || fsl.getAttribute("data-link") || "") : "";
-            var result = {title:title,poster:poster,fsl:fslHref};
+            function qualityScore(value) {
+                var text = String(value || "").toLowerCase();
+                if (/\b(?:2160p|4k|uhd)\b/.test(text)) return 4;
+                if (/\b1080p\b/.test(text)) return 3;
+                if (/\b720p\b/.test(text)) return 2;
+                if (/\b(?:540p|480p)\b/.test(text)) return 1;
+                return 0;
+            }
+            var candidates = Array.from(doc.querySelectorAll("a[href]")).map(function(a) {
+                var href = a.href || "";
+                var label = (a.innerText || a.textContent || a.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
+                var value = label + " " + href;
+                var kind = /^magnet:/i.test(href) ? "magnet" : (/\.(?:mkv|mp4|m4v|webm|mov|avi|ts)(?:$|[?#])/i.test(href) ? "media" : "server");
+                var score = qualityScore(value);
+                var relevant = kind === "magnet" || kind === "media" || (score > 0 && /download|server|torrent|play|stream/i.test(value));
+                return relevant ? {href:href,label:label,kind:kind,score:score,value:value} : null;
+            }).filter(Boolean);
+            var magnets = candidates.filter(function(item) { return item.kind === "magnet"; });
+            var selected = magnets.find(function(item) { return /\b1080p\b/i.test(item.value); });
+            if (!selected) {
+                candidates.sort(function(a, b) { return b.score - a.score || (a.kind === "magnet" ? -1 : 0) - (b.kind === "magnet" ? -1 : 0); });
+                selected = candidates[0] || (fslHref ? {href:fslHref,kind:"server",score:0} : null);
+            }
+            var result = {title:title,poster:poster,fsl:fslHref,playUrl:selected ? selected.href : "",playKind:selected ? selected.kind : ""};
             cache[href] = result;
             return result;
         }).catch(function() { var empty = {title:"",poster:"",fsl:""}; cache[href] = empty; return empty; });
@@ -3756,8 +3779,10 @@ private const val MOVIE_COLLECTION_POSTER_HOOK = """
             playButton.addEventListener("click", function(event) {
                 event.preventDefault(); event.stopPropagation();
                 var bridge = window.KTeleTorrent;
-                var fslUrl = playButton.getAttribute("data-fsl-url") || "";
-                if (fslUrl && bridge && typeof bridge.playDirectMedia === "function") bridge.playDirectMedia(fslUrl);
+                var playUrl = playButton.getAttribute("data-play-url") || playButton.getAttribute("data-fsl-url") || "";
+                if (!bridge || !playUrl) { window.location.href = href; return; }
+                if (/^magnet:/i.test(playUrl) && typeof bridge.playTorrent === "function") bridge.playTorrent(playUrl);
+                else if (typeof bridge.playDirectMedia === "function") bridge.playDirectMedia(playUrl);
                 else window.location.href = href;
             });
             anchor.insertAdjacentElement("afterend", playButton);
@@ -3766,8 +3791,10 @@ private const val MOVIE_COLLECTION_POSTER_HOOK = """
                     try { poster.src = new URL(detail.poster, href).href; } catch (error) { poster.src = detail.poster; }
                 }
                 if (detail.title) title.textContent = cleanLabel(detail.title) || fallbackTitle;
-                if (detail.fsl) {
-                    playButton.setAttribute("data-fsl-url", new URL(detail.fsl, href).href);
+                if (detail.fsl) playButton.setAttribute("data-fsl-url", new URL(detail.fsl, href).href);
+                if (detail.playUrl) {
+                    playButton.setAttribute("data-play-url", /^magnet:/i.test(detail.playUrl) ? detail.playUrl : new URL(detail.playUrl, href).href);
+                    playButton.setAttribute("data-play-kind", detail.playKind || "");
                     playButton.style.display = "flex";
                 }
             });
