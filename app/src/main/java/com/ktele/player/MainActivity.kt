@@ -8755,9 +8755,7 @@ class MainActivity : ComponentActivity() {
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        "ലോഗിൻ ചെയ്ത് ബോട്ടുകളിൽ Start അമർത്തി സിനിമയുടെ പേര് സെർച്ച് ചെയ്യുക.
-
-അതിനു ശേഷം Saved Messages-ലേക്ക് ഫോർവേഡ് ചെയ്ത് പ്ലേ ചെയ്താൽ വീഡിയോ കാണാം.",
+                        "ലോഗിൻ ചെയ്ത് ബോട്ടുകളിൽ Start അമർത്തി സിനിമയുടെ പേര് സെർച്ച് ചെയ്യുക.\n\nഅതിനു ശേഷം Saved Messages-ലേക്ക് ഫോർവേഡ് ചെയ്ത് പ്ലേ ചെയ്താൽ വീഡിയോ കാണാം.",
                         color = Color(0xFFB9C2D0),
                         style = MaterialTheme.typography.bodyMedium
                     )
