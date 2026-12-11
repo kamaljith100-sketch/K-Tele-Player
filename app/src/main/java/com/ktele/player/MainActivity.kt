@@ -10179,7 +10179,9 @@ class MainActivity : ComponentActivity() {
                                             });
                                             var yes = labels.some(function(label) { return /^(yes|continue|enter|i am 18|i'm 18|proceed|agree|confirm)$/.test(label); });
                                             var no = labels.some(function(label) { return /^(no|cancel|leave|go back|exit|not now)$/.test(label); });
-                                            var blocked = warning && confirmation && yes && no;
+                                            var brandedAdultPwa = /viztu|vistu/.test((document.title + " " + text).toLowerCase()) && text.indexOf("progressive web application") >= 0 && text.indexOf("browse videos") >= 0 && text.indexOf("explore categories") >= 0;
+                                            var explicitGallery = /pornographic|sexually explicit|adult content|xxx|hentai/.test(text) && document.querySelectorAll("img,video").length >= 2;
+                                            var blocked = (warning && confirmation && yes && no) || brandedAdultPwa || explicitGallery;
                                             if (blocked) {
                                                 document.querySelectorAll('video,audio').forEach(function(media) { try { media.pause(); } catch (e) {} });
                                                 document.documentElement.innerHTML = '<head><title>Blocked</title><meta name="viewport" content="width=device-width, initial-scale=1"><style>html,body{margin:0;min-height:100%;background:#080b10;color:#fff;font:16px sans-serif}body{display:grid;place-items:center;text-align:center;padding:28px;box-sizing:border-box}main{max-width:420px}h1{font-size:22px;color:#22d3ee}p{line-height:1.6;color:#cbd5e1}</style></head><body><main><h1>Destination blocked</h1><p>This adult-only page was blocked to keep browsing safer for children.</p></main></body>';
