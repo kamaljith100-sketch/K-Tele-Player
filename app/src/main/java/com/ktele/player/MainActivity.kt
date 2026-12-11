@@ -8280,11 +8280,18 @@ class MainActivity : ComponentActivity() {
                                            // WebView.getUrl() is not allowed (it crashes on Android 16).
                                            @Volatile private var currentPageUrl: String = MUSIC_SITE_URL
                                            override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                                               if (isBlockedAdRequest(url) || isSuspiciousAdLandingUrl(url) || isExplicitAdultDestination(url)) {
+                                                   val previousSafeUrl = currentPageUrl
+                                                   view.stopLoading()
+                                                   if (previousSafeUrl.isNotBlank() && previousSafeUrl != url) view.loadUrl(previousSafeUrl)
+                                                   else view.loadUrl("about:blank")
+                                                   return
+                                               }
                                                currentPageUrl = url
                                                super.onPageStarted(view, url, favicon)
                                            }
                                            override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
-                                               currentPageUrl = url
+                                               if (!isBlockedAdRequest(url) && !isSuspiciousAdLandingUrl(url) && !isExplicitAdultDestination(url)) currentPageUrl = url
                                                super.doUpdateVisitedHistory(view, url, isReload)
                                            }
                                            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
@@ -8298,25 +8305,25 @@ class MainActivity : ComponentActivity() {
                                            }
                                            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                                                val url = request.url.toString()
-                                               if (isBlockedAdRequest(url)) return true
+                                               if (isBlockedAdRequest(url) || isSuspiciousAdLandingUrl(url) || isExplicitAdultDestination(url)) return true
                                                val scheme = request.url.scheme.orEmpty().lowercase()
                                                return scheme != "http" && scheme != "https"
                                            }
                                            @Suppress("DEPRECATION")
                                            override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
-                                               if (isBlockedAdRequest(url)) return true
+                                               if (isBlockedAdRequest(url) || isSuspiciousAdLandingUrl(url) || isExplicitAdultDestination(url)) return true
                                                val scheme = Uri.parse(url).scheme.orEmpty().lowercase()
                                                return scheme != "http" && scheme != "https"
                                            }
                                            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                                               if (isBlockedAdRequest(request.url.toString())) {
+                                               if (isBlockedAdRequest(request.url.toString()) || isSuspiciousAdLandingUrl(request.url.toString()) || isExplicitAdultDestination(request.url.toString())) {
                                                     return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
                                                 }
                                                return super.shouldInterceptRequest(view, request)
                                            }
                                            @Suppress("DEPRECATION")
                                            override fun shouldInterceptRequest(view: WebView, url: String): WebResourceResponse? {
-                                               if (isBlockedAdRequest(url)) return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
+                                               if (isBlockedAdRequest(url) || isSuspiciousAdLandingUrl(url) || isExplicitAdultDestination(url)) return WebResourceResponse("text/plain", "UTF-8", ByteArrayInputStream(ByteArray(0)))
                                                return super.shouldInterceptRequest(view, url)
                                            }
                                            override fun onPageFinished(view: WebView, url: String) {
