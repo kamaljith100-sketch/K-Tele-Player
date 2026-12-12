@@ -9121,6 +9121,14 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun MediaHubScreen() {
         val ui = rememberUiMetrics()
+        val kStreamCatalogLinks = listOf(
+            "Trending Movies" to "trending-movies",
+            "Trending Series" to "trending-series",
+            "Popular Movies" to "popular-movies",
+            "Popular Series" to "popular-series",
+            "Netflix Movies" to "netflix-movies",
+            "Netflix Series" to "netflix-series"
+        )
 
         BackHandler {
             mediaHubOpen = false
@@ -9203,24 +9211,26 @@ class MainActivity : ComponentActivity() {
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { openStremioCatalog() }
-            ) {
+            Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(ui.cardPadding)) {
-                    Text("Torrent Live Movies & Series", style = MaterialTheme.typography.titleLarge)
+                    Text("K-Stream categories", style = MaterialTheme.typography.titleLarge)
                     Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        "Browse Nuvio catalogs and play Torrentio streams with Magnet Player.",
-                        color = Color(0xFFB9C2D0)
-                    )
+                    Text("Browse movies and series by catalog.", color = Color(0xFFB9C2D0))
                     Spacer(modifier = Modifier.height(14.dp))
-                    Button(
-                        onClick = { openStremioCatalog() },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Browse Movies & Series")
+                    kStreamCatalogLinks.chunked(2).forEachIndexed { index, rowLinks ->
+                        if (index > 0) Spacer(modifier = Modifier.height(8.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            rowLinks.forEach { (label, catalogId) ->
+                                Button(
+                                    onClick = { openStremioCatalog(catalogId) },
+                                    modifier = Modifier.weight(1f),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
+                                ) {
+                                    Text(label, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 12.sp)
+                                }
+                            }
+                            if (rowLinks.size == 1) Spacer(modifier = Modifier.weight(1f))
+                        }
                     }
                 }
             }
