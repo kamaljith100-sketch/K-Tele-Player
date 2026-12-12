@@ -3791,32 +3791,37 @@ private const val MOVIE_COLLECTION_POSTER_HOOK = """
                 if (result.data.poster && !poster.src) { try { poster.src = new URL(result.data.poster, result.release.url).href; } catch (_) { poster.src = result.data.poster; } }
                 if (listingPoster && poster.src) listingPoster.src = poster.src;
             });
-            var playChoices = document.createElement("div");
-            playChoices.style.cssText = "display:none;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px";
-            available.forEach(function(result) {
-                if (!result.data.fastUrl || qualityRank(result.release.label) < 2) return;
-                var quality = qualityLabel(result.release.label);
+            var qualityLinks = document.createElement("div");
+            qualityLinks.style.cssText = "display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px";
+            var shownQualityUrls = Object.create(null);
+            function addQualityOption(release, result) {
+                if (!release || qualityRank(release.label) < 2 || shownQualityUrls[release.url]) return;
+                shownQualityUrls[release.url] = true;
+                var rank = qualityRank(release.label);
+                var label = qualityLabel(release.label);
+                var magnetsForRelease = result && result.data ? (result.data.magnets || []) : [];
+                var matchingMagnet = magnetsForRelease.find(function(magnet) { return magnet.rank === rank; }) || (magnetsForRelease.length === 1 ? magnetsForRelease[0] : null);
                 var option = document.createElement("button");
                 option.type = "button";
-                option.textContent = quality + " · PLAY";
+                option.textContent = label + " · OPEN LINK";
                 option.style.cssText = "padding:11px 8px;border:0;border-radius:10px;background:#13cfe9;color:#001117;font-weight:800;font-size:14px";
                 option.addEventListener("click", function(event) {
                     event.preventDefault(); event.stopPropagation();
-                    if (window.KTeleTorrent && window.KTeleTorrent.openFastServerPage) window.KTeleTorrent.openFastServerPage(result.data.fastUrl);
+                    var bridge = window.KTeleTorrent;
+                    if (result && result.data.fastUrl && bridge && bridge.openFastServerLink) bridge.openFastServerLink(result.data.fastUrl);
+                    else if (matchingMagnet && bridge && bridge.openTorrent) bridge.openTorrent(matchingMagnet.href);
+                    else if (bridge && bridge.openMovieSourceLink) bridge.openMovieSourceLink(release.url);
                 });
-                playChoices.appendChild(option);
-            });
-            if (playChoices.children.length) {
-                var playButton = document.createElement("button");
-                playButton.type = "button";
-                playButton.textContent = "K UNIVERSE · PLAY NOW";
-                playButton.style.cssText = "width:100%;padding:12px;border:0;border-radius:12px;background:linear-gradient(100deg,#08b9dc,#1678db 60%,#7d43d8);color:#fff;font-size:14px;font-weight:800";
-                playButton.addEventListener("click", function(event) {
-                    event.preventDefault(); event.stopPropagation();
-                    playChoices.style.display = playChoices.style.display === "grid" ? "none" : "grid";
-                });
-                magnetList.appendChild(playButton);
-                magnetList.appendChild(playChoices);
+                qualityLinks.appendChild(option);
+            }
+            available.forEach(function(result) { addQualityOption(result.release, result); });
+            group.releases.forEach(function(release) { addQualityOption(release, null); });
+            if (qualityLinks.children.length) {
+                var qualityHeading = document.createElement("div");
+                qualityHeading.textContent = "QUALITY FILE LINKS";
+                qualityHeading.style.cssText = "margin-top:5px;color:#9bb8d8;font-size:11px;font-weight:800;letter-spacing:1.2px";
+                magnetList.appendChild(qualityHeading);
+                magnetList.appendChild(qualityLinks);
             }
             var magnets = [];
             available.forEach(function(result) {
@@ -10125,6 +10130,35 @@ class MainActivity : ComponentActivity() {
                             }
 
                             @JavascriptInterface
+                            fun openFastServerLink(url: String) {
+                                runOnUiThread {
+                                    if (!isFastServerSharePage(url)) {
+                                        Toast.makeText(browserContext, "This quality link is invalid.", Toast.LENGTH_LONG).show()
+                                    } else if (browserView == null) {
+                                        Toast.makeText(browserContext, "Browser is not ready.", Toast.LENGTH_LONG).show()
+                                    } else {
+                                        fastServerDirectPlayPending = false
+                                        browserView?.loadUrl(url)
+                                    }
+                                }
+                            }
+
+                            @JavascriptInterface
+                            fun openMovieSourceLink(url: String) {
+                                runOnUiThread {
+                                    val target = resolveDynamicSiteUrl(url)
+                                    if (!isMediaOnlySitePage(target)) {
+                                        Toast.makeText(browserContext, "This movie source link is invalid.", Toast.LENGTH_LONG).show()
+                                    } else if (browserView == null) {
+                                        Toast.makeText(browserContext, "Browser is not ready.", Toast.LENGTH_LONG).show()
+                                    } else {
+                                        fastServerDirectPlayPending = false
+                                        browserView?.loadUrl(target)
+                                    }
+                                }
+                            }
+
+                            @JavascriptInterface
                             fun playDirectMedia(url: String) {
                                 runOnUiThread {
                                     val error = directMediaPlayerUrlError(url)
@@ -10514,7 +10548,7 @@ class MainActivity : ComponentActivity() {
                                             var form = event.target;
                                             if (form && form.target && form.target.toLowerCase() !== '_self') form.target = '_self';
                                         }, true);
-                                        window.open = function() { return null; };
+                                        window.__kteleLastTrustedPopupClick = 0; document.addEventListener("click", function(event) { if (event.isTrusted) window.__kteleLastTrustedPopupClick = Date.now(); }, true); window.open = function(url) {     if (!url || Date.now() - window.__kteleLastTrustedPopupClick > 5000) return null;     try { window.location.href = new URL(String(url), window.location.href).href; return window; } catch (_) { return null; } };
                                     })();
                                 """.trimIndent(), null)
                                 if (isMalluMvPage(url) || isMovieRulzPage(url)) view.evaluateJavascript(K_UNIVERSE_BRANDING_HOOK, null)
