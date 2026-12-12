@@ -2748,7 +2748,7 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
         });
         var categoryPageText = window.location.href + " " + (document.title || "");
         var pagePath = (window.location.pathname || "/").replace(/\/+$/, "") || "/";
-        var isTamilMvForumsHome = /(^|\.)1tamilmv\.fr$/i.test(window.location.hostname || "") && /\/index\.php$/i.test(pagePath) && /\/forums\/?$/i.test(window.location.search || "");
+        var isTamilMvForumsHome = /1tamilmv/i.test(window.location.hostname || "") && /\/index\.php$/i.test(pagePath) && /\/forums\/?$/i.test(window.location.search || "");
         var isMovieRulzPage = /movierulz/i.test(window.location.hostname || "");
         var isMovieRulzHome = isMovieRulzPage && (pagePath === "/" || (/\/index\.(?:php|html?)$/i.test(pagePath) && !window.location.search));
         var isMovieRulzListingPage = isMovieRulzPage && !/\.html?$/i.test(pagePath);
@@ -2787,14 +2787,13 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
             });
         }
         if (isTamilMvForumsHome) {
-            var forumRoot = "https://www.1tamilmv.fr/index.php?/forums/forum/";
             languages = [
-                {label:"Tamil",href:forumRoot+"11-web-hd-itunes-hd-bluray/"},
-                {label:"Telugu",href:forumRoot+"24-web-hd-itunes-hd-bluray/"},
-                {label:"Hindi",href:forumRoot+"58-web-hd-itunes-hd-bluray/"},
-                {label:"Malayalam",href:forumRoot+"36-web-hd-itunes-hd-bluray/"},
-                {label:"Kannada",href:forumRoot+"69-web-hd-itunes-hd-bluray/"},
-                {label:"English",href:forumRoot+"49-web-hd-itunes-hd-bluray/"}
+                {label:"Tamil",href:"https://mallumv.study/Tamil-2026-movies.xhtml"},
+                {label:"Telugu",href:"https://mallumv.study/Telugu-2026-movies.xhtml"},
+                {label:"Hindi",href:"https://mallumv.study/Hindi-2026-movies.xhtml"},
+                {label:"Malayalam",href:"https://mallumv.study/Malayalam-2026-movies.xhtml"},
+                {label:"Kannada",href:"https://mallumv.study/Kannada-2026-movies.xhtml"},
+                {label:"English",href:"https://mallumv.study/English-2026-movies.xhtml"}
             ];
         }
 
@@ -3661,7 +3660,7 @@ private const val MOVIE_COLLECTION_POSTER_HOOK = """
         var raw = String(value).replace(/&amp;/gi, "&").replace(/&#38;/gi, "&").trim();
         var decoded = raw;
         try { decoded = decodeURIComponent(raw); } catch (_) {}
-        var match = (raw + " " + decoded).match(/magnet:?[^"'<>s]+/i);
+        var match = (raw + " " + decoded).match(/magnet:\?[^"'<>\s]+/i);
         if (!match && /^magnet:/i.test(raw)) match = [raw];
         if (!match) return null;
         var href = match[0].replace(/[),;]+$/, "");
@@ -3692,7 +3691,7 @@ private const val MOVIE_COLLECTION_POSTER_HOOK = """
                 if (item && !magnets.some(function(x) { return x.href === item.href; })) magnets.push(item);
             }
             Array.from(doc.querySelectorAll('a[href], [data-magnet], [data-href], [data-url], [data-clipboard-text], [data-download], [onclick]')).forEach(function(node) {
-                var label = (node.innerText || node.textContent || node.getAttribute("aria-label") || "").replace(/s+/g, " ").trim();
+                var label = (node.innerText || node.textContent || node.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
                 [node.getAttribute("href"),node.getAttribute("data-magnet"),node.getAttribute("data-href"),node.getAttribute("data-url"),node.getAttribute("data-clipboard-text"),node.getAttribute("data-download"),node.getAttribute("onclick")].forEach(function(value) { add(value, label); });
             });
             var embedded = html.match(/magnet:\?[^"'<>\s]+/ig) || [];
@@ -9406,12 +9405,12 @@ class MainActivity : ComponentActivity() {
             "Kannada Movies" to "https://mallumv.study/kannada-"
         )
         val languageCategoryLinks = listOf(
-            "Tamil" to "https://www.1tamilmv.fr/index.php?/forums/forum/11-web-hd-itunes-hd-bluray/",
-            "Telugu" to "https://www.1tamilmv.fr/index.php?/forums/forum/24-web-hd-itunes-hd-bluray/",
-            "Hindi" to "https://www.1tamilmv.fr/index.php?/forums/forum/58-web-hd-itunes-hd-bluray/",
-            "Malayalam" to "https://www.1tamilmv.fr/index.php?/forums/forum/36-web-hd-itunes-hd-bluray/",
-            "Kannada" to "https://www.1tamilmv.fr/index.php?/forums/forum/69-web-hd-itunes-hd-bluray/",
-            "English" to "https://www.1tamilmv.fr/index.php?/forums/forum/49-web-hd-itunes-hd-bluray/"
+            "Tamil" to "https://mallumv.study/Tamil-2026-movies.xhtml",
+            "Telugu" to "https://mallumv.study/Telugu-2026-movies.xhtml",
+            "Hindi" to "https://mallumv.study/Hindi-2026-movies.xhtml",
+            "Malayalam" to "https://mallumv.study/Malayalam-2026-movies.xhtml",
+            "Kannada" to "https://mallumv.study/Kannada-2026-movies.xhtml",
+            "English" to "https://mallumv.study/English-2026-movies.xhtml"
         )
         val initialUrl = selectedBrowserUrl ?: "https://www.google.com"
 
