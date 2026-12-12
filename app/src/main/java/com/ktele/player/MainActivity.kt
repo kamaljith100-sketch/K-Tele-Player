@@ -9288,23 +9288,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
-            Card(modifier = Modifier.fillMaxWidth().clickable { openBrowserHome() }) {
-                Column(modifier = Modifier.padding(ui.cardPadding)) {
-                    Text("Torrent Video Browser", style = MaterialTheme.typography.titleLarge)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        "Open torrent video websites or search the web inside the app.",
-                        color = Color(0xFFB9C2D0)
-                    )
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Button(
-                        onClick = { openBrowserHome() }
-                    ) {
-                        Text("Torrent Video Browser")
-                    }
-                }
-            }
         }
     }
 
