@@ -10319,24 +10319,69 @@ class MainActivity : ComponentActivity() {
                                 userNavigationExpiresAtMs = 0L
                                 urlText = url
                                 pageLoading = false
-                                if (fastServerDirectPlayPending && isFastServerSharePage(url)) {
+                                if (fastServerDirectPlayPending && !isFastServerSharePage(url) && directMediaUrlError(url) == null) {
                                     fastServerDirectPlayPending = false
+                                    val title = runCatching { Uri.parse(url).lastPathSegment.orEmpty() }.getOrDefault("")
+                                    if (!openDirectMediaPlayer(browserContext, url, title, android.webkit.WebSettings.getDefaultUserAgent(browserContext))) {
+                                        Toast.makeText(view.context, "Could not start direct playback.", Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                                if (fastServerDirectPlayPending) {
                                     view.evaluateJavascript("""
                                         (function() {
-                                            var links = Array.from(document.querySelectorAll("a[href]"));
-                                            var fast = links.find(function(a) {
-                                                var label = (a.innerText || a.textContent || a.getAttribute("aria-label") || "").replace(/\s+/g, " ").toLowerCase();
-                                                return /fastest server|fast download|fastest download/.test(label);
-                                            });
-                                            if (!fast || !window.KTeleTorrent || !window.KTeleTorrent.playFastServerMedia) return false;
-                                            var titleNode = document.querySelector("meta[property=og:title]") || document.querySelector("h1,h2");
-                                            var title = titleNode ? String(titleNode.content || titleNode.innerText || titleNode.textContent || "").replace(/\s+/g, " ").trim() : "";
-                                            window.KTeleTorrent.playFastServerMedia(fast.href, title);
+                                            var bridge = window.KTeleTorrent;
+                                            if (!bridge) return false;
+                                            var titleNode = document.querySelector('meta[property="og:title"]') || document.querySelector("h1,h2");
+                                            var title = titleNode ? String(titleNode.content || titleNode.innerText || titleNode.textContent || "").replace(/\s+/g, " ").trim() : (document.title || "");
+                                            var selector = "a[href],button,[role=button],input[type=button],input[type=submit],[onclick]";
+                                            function labelOf(node) { return String(node.innerText || node.value || node.textContent || node.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim().toLowerCase(); }
+                                            function isFast(node) { return /fastest server|fast download|fastest download/.test(labelOf(node)); }
+                                            function route(raw) {
+                                                if (!raw) return false;
+                                                var target;
+                                                try { target = new URL(String(raw).replace(/&amp;/g, "&"), location.href).href; } catch (_) { return false; }
+                                                if (/^https:\/\/dt\d+\.dotflix\.website\/share\//i.test(target)) {
+                                                    if (bridge.openFastServerPage) bridge.openFastServerPage(target);
+                                                } else if (bridge.playFastServerMedia) bridge.playFastServerMedia(target, title);
+                                                else return false;
+                                                return true;
+                                            }
+                                            function rawTarget(node) {
+                                                var values = [node.getAttribute("href"),node.getAttribute("data-href"),node.getAttribute("data-url"),node.getAttribute("data-download"),node.getAttribute("onclick"),node.outerHTML];
+                                                for (var i = 0; i < values.length; i++) {
+                                                    var value = String(values[i] || "");
+                                                    if (/^(?:https?:|\/)/i.test(value) && value.indexOf("javascript:") !== 0 && value !== "#") return value;
+                                                    var match = value.match(/https?:\/\/[^\s"'<>]+/i);
+                                                    if (match) return match[0].replace(/&amp;/g, "&");
+                                                }
+                                                return "";
+                                            }
+                                            var control = Array.from(document.querySelectorAll(selector)).find(isFast);
+                                            if (!control) return false;
+                                            var direct = rawTarget(control);
+                                            if (direct && direct !== "#" && direct.indexOf("javascript:") !== 0 && route(direct)) return true;
+                                            if (!window.__kteleFastDownloadWindowHook) {
+                                                window.__kteleFastDownloadWindowHook = true;
+                                                var originalOpen = window.open;
+                                                var interceptedOpen = function(target) { if (route(target)) return null; return null; };
+                                                window.open = interceptedOpen;
+                                                setTimeout(function() { if (window.open === interceptedOpen) window.open = originalOpen; window.__kteleFastDownloadWindowHook = false; }, 15000);
+                                            }
+                                            if (!window.__kteleFastDownloadClickHook) {
+                                                window.__kteleFastDownloadClickHook = true;
+                                                document.addEventListener("click", function(event) {
+                                                    var node = event.target && event.target.closest ? event.target.closest(selector) : null;
+                                                    if (!node || !isFast(node)) return;
+                                                    var target = rawTarget(node);
+                                                    if (target && target !== "#" && target.indexOf("javascript:") !== 0) { event.preventDefault(); event.stopImmediatePropagation(); route(target); }
+                                                }, true);
+                                            }
+                                            control.click();
                                             return true;
                                         })();
                                     """.trimIndent()) { result ->
                                         if (result == "false" || result == "null") {
-                                            Toast.makeText(view.context, "Fast download link was not found on this movie page.", Toast.LENGTH_LONG).show()
+                                            Toast.makeText(view.context, "Fast download control was not found on this page.", Toast.LENGTH_LONG).show()
                                         }
                                     }
                                 }
