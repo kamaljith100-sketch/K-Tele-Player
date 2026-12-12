@@ -3401,7 +3401,7 @@ private fun isBlockedAdHost(rawUrl: String): Boolean {
 
 private fun isMalluMvPage(rawUrl: String): Boolean {
     val host = runCatching { Uri.parse(rawUrl).host?.lowercase().orEmpty() }.getOrDefault("")
-    return host == "mallumv.study" || host.endsWith(".mallumv.study")
+    return host.contains("mallumv")
 }
 
 private fun hasBlockedAdPath(rawUrl: String): Boolean = BLOCKED_AD_PATH_MARKERS.any { rawUrl.lowercase().contains(it) }
@@ -9412,8 +9412,7 @@ class MainActivity : ComponentActivity() {
 
         fun isTamilMvPage(rawUrl: String): Boolean {
             val host = runCatching { Uri.parse(rawUrl).host?.lowercase().orEmpty() }.getOrDefault("")
-            return host == "1tamilmv.fr" || host.endsWith(".1tamilmv.fr") ||
-                host == "1tamilmv.fi" || host.endsWith(".1tamilmv.fi")
+            return host.split(".").any { it.contains("1tamilmv") }
         }
 
         fun isMovieRulzPage(rawUrl: String): Boolean {
@@ -9421,8 +9420,39 @@ class MainActivity : ComponentActivity() {
             return host.contains("movierulz")
         }
 
-        fun isMediaOnlySitePage(rawUrl: String): Boolean = isTamilMvPage(rawUrl) || isMovieRulzPage(rawUrl)
-        var urlText by remember(initialUrl) { mutableStateOf(initialUrl) }
+        fun isMediaOnlySitePage(rawUrl: String): Boolean = isTamilMvPage(rawUrl) || isMovieRulzPage(rawUrl) || isMalluMvPage(rawUrl)
+        fun dynamicSiteKey(rawUrl: String): String? = when {
+            isMovieRulzPage(rawUrl) -> "movierulz"
+            isTamilMvPage(rawUrl) -> "tamilmv"
+            isMalluMvPage(rawUrl) -> "mallumv"
+            else -> null
+        }
+
+        fun siteHostMatches(host: String, key: String): Boolean = when (key) {
+            "movierulz" -> host.contains("movierulz")
+            "tamilmv" -> host.contains("1tamilmv")
+            "mallumv" -> host.contains("mallumv")
+            else -> false
+        }
+
+        fun resolveDynamicSiteUrl(rawUrl: String): String {
+            val key = dynamicSiteKey(rawUrl) ?: return rawUrl
+            val savedHost = bookmarkPreferences.getString("dynamic_site_host_$key", null)?.trim()?.lowercase().orEmpty()
+            if (savedHost.isBlank() || !siteHostMatches(savedHost, key)) return rawUrl
+            val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return rawUrl
+            if (uri.host?.equals(savedHost, ignoreCase = true) == true) return rawUrl
+            return runCatching { uri.buildUpon().authority(savedHost).build().toString() }.getOrDefault(rawUrl)
+        }
+
+        fun rememberCanonicalSiteDomain(rawUrl: String) {
+            val key = dynamicSiteKey(rawUrl) ?: return
+            val host = runCatching { Uri.parse(rawUrl).host?.lowercase().orEmpty() }.getOrDefault("")
+            if (host.isBlank() || !siteHostMatches(host, key)) return
+            if (bookmarkPreferences.getString("dynamic_site_host_$key", null) != host) {
+                bookmarkPreferences.edit().putString("dynamic_site_host_$key", host).apply()
+            }
+        }
+        var urlText by remember(initialUrl) { mutableStateOf(resolveDynamicSiteUrl(initialUrl)) }
         var searchQuery by remember { mutableStateOf("") }
         var directMediaUrl by remember { mutableStateOf("") }
         var directMediaMessage by remember { mutableStateOf("") }
@@ -9494,7 +9524,7 @@ class MainActivity : ComponentActivity() {
         }
         var pageError by remember(initialUrl) { mutableStateOf<String?>(null) }
         var pageLoading by remember(initialUrl) { mutableStateOf(true) }
-        var browserStartUrl by remember(initialUrl) { mutableStateOf(initialUrl) }
+        var browserStartUrl by remember(initialUrl) { mutableStateOf(resolveDynamicSiteUrl(initialUrl)) }
         var browserHome by remember(initialUrl) { mutableStateOf(selectedBrowserUrl == null) }
 
         var linksPhotosOnly by remember(initialUrl) { mutableStateOf(false) }
@@ -9600,7 +9630,7 @@ class MainActivity : ComponentActivity() {
             }
 
             val encodedQuery = Uri.encode(trimmed)
-            val target = if (
+            val rawTarget = if (
                 trimmed.startsWith("http://") ||
                 trimmed.startsWith("https://")
             ) {
@@ -9609,6 +9639,7 @@ class MainActivity : ComponentActivity() {
                 "https://www.google.com/search?q=$encodedQuery"
             }
 
+            val target = resolveDynamicSiteUrl(rawTarget)
             urlText = target
             browserStartUrl = target
             mediaOnlySiteKind = when { isTamilMvPage(target) -> "tamil"; isMovieRulzPage(target) -> "movierulz"; else -> "" }
@@ -10318,6 +10349,7 @@ class MainActivity : ComponentActivity() {
                             ) {
                                 userNavigationExpiresAtMs = 0L
                                 urlText = url
+                                rememberCanonicalSiteDomain(url)
                                 pageLoading = false
                                 if (fastServerDirectPlayPending && !isFastServerSharePage(url) && directMediaUrlError(url) == null) {
                                     fastServerDirectPlayPending = false
