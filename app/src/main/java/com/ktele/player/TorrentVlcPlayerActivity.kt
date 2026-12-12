@@ -65,6 +65,7 @@ class TorrentVlcPlayerActivity : Activity() {
     private var seekBytesAtStart = 0L
     private var seekPending = false
     private var isRemoteTelegramStream = false
+    private var playbackRequestedByUser = false
     private var telegramRetryAttempts = 0
 
     private fun nowMs(): Long = System.nanoTime() / 1_000_000L
@@ -287,7 +288,10 @@ class TorrentVlcPlayerActivity : Activity() {
                         runCatching { mp.setSpuTrack(trackId) }
                         selectedSubtitleTrack = trackId
                     }
-                    if (!resumePlaying) runCatching { mp.pause() }
+                    if (!playbackRequestedByUser || !resumePlaying) {
+                        playbackRequestedByUser = false
+                        runCatching { mp.pause() }
+                    }
                 }
             } else if (event.type == MediaPlayer.Event.TimeChanged) {
                 ui.post {
@@ -324,6 +328,7 @@ class TorrentVlcPlayerActivity : Activity() {
         val media = makeMedia(vlc, url)
         mp.media = media
         media.release()
+        playbackRequestedByUser = autoPlay && resumePlaying
         if (autoPlay) {
             mp.play()
         } else {
@@ -719,12 +724,14 @@ class TorrentVlcPlayerActivity : Activity() {
                 }
                 bPlay.setOnClickListener {
                     val activePlayer = player
-                    if (activePlayer?.isPlaying == true) {
+                    if (activePlayer != null && playbackRequestedByUser) {
+                        playbackRequestedByUser = false
                         activePlayer.pause()
                         bPlay.text = "▶"
                         statusView?.visibility = View.GONE
                         ui.removeCallbacks(loadingTicker)
                     } else if (activePlayer != null) {
+                        playbackRequestedByUser = true
                         playerOpenedAtMs = nowMs()
                         vlcStartedAtMs = 0L
                         statusView?.apply { text = "Starting VLC…"; visibility = View.VISIBLE }
