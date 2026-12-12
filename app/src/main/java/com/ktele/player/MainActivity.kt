@@ -2789,10 +2789,10 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
         if (isTamilMvForumsHome) {
             languages = [
                 {label:"Tamil",href:"https://mallumv.study/Tamil-2026-movies.xhtml"},
-                {label:"Telugu",href:"https://mallumv.study/Telugu-2026-movies.xhtml"},
+                {label:"Telugu",href:"https://mallumv.study/telugu-"},
                 {label:"Hindi",href:"https://mallumv.study/Hindi-2026-movies.xhtml"},
                 {label:"Malayalam",href:"https://mallumv.study/Malayalam-2026-movies.xhtml"},
-                {label:"Kannada",href:"https://mallumv.study/Kannada-2026-movies.xhtml"},
+                {label:"Kannada",href:"https://mallumv.study/kannada-"},
                 {label:"English",href:"https://mallumv.study/English-2026-movies.xhtml"}
             ];
         }
@@ -9406,10 +9406,10 @@ class MainActivity : ComponentActivity() {
         )
         val languageCategoryLinks = listOf(
             "Tamil" to "https://mallumv.study/Tamil-2026-movies.xhtml",
-            "Telugu" to "https://mallumv.study/Telugu-2026-movies.xhtml",
+            "Telugu" to "https://mallumv.study/telugu-",
             "Hindi" to "https://mallumv.study/Hindi-2026-movies.xhtml",
             "Malayalam" to "https://mallumv.study/Malayalam-2026-movies.xhtml",
-            "Kannada" to "https://mallumv.study/Kannada-2026-movies.xhtml",
+            "Kannada" to "https://mallumv.study/kannada-",
             "English" to "https://mallumv.study/English-2026-movies.xhtml"
         )
         val initialUrl = selectedBrowserUrl ?: "https://www.google.com"
