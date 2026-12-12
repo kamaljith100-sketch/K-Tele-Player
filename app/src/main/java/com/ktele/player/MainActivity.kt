@@ -3711,7 +3711,7 @@ private const val MOVIE_COLLECTION_POSTER_HOOK = """
         if (!isReleaseLink(a)) return false;
         try { return new URL(a.href).origin === window.location.origin; } catch (_) { return false; }
     });
-    if (!supportedLanguage || sourceLinks.length < 2) return;
+    if (!supportedLanguage || sourceLinks.length < 1) return;
     var groups = Object.create(null);
     sourceLinks.forEach(function(a) {
         var raw = (a.innerText || a.textContent || "").replace(/\s+/g, " ").trim();
@@ -3721,6 +3721,8 @@ private const val MOVIE_COLLECTION_POSTER_HOOK = """
         if (!groups[key]) groups[key] = {title:title,poster:(a.querySelector("img") || {}).src || "",releases:[]};
         groups[key].releases.push({url:a.href,label:raw,quality:qualityLabel(raw)});
     });
+    var categoryListing = Object.keys(groups).length > 1;
+    var listingCards = [];
     var gallery = document.createElement("main");
     gallery.id = "ktele-magnet-gallery";
     gallery.style.cssText = "display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:14px;padding:14px;background:#090b11;color:#fff;min-height:100vh;box-sizing:border-box";
@@ -3741,11 +3743,32 @@ private const val MOVIE_COLLECTION_POSTER_HOOK = """
         title.style.cssText = "color:#fff;font-size:16px;font-weight:800;line-height:1.35";
         var magnetList = document.createElement("div");
         magnetList.style.cssText = "display:flex;flex-direction:column;gap:7px";
-        card.appendChild(poster); card.appendChild(title); card.appendChild(magnetList); gallery.appendChild(card);
+        card.appendChild(poster); card.appendChild(title); card.appendChild(magnetList);
+        var listingPoster = null;
+        if (categoryListing) {
+            var listingCard = document.createElement("section");
+            listingCard.style.cssText = "display:flex;flex-direction:column;gap:8px;padding:9px;border:1px solid rgba(118,190,255,.25);border-radius:16px;background:#121a28;color:#fff";
+            listingPoster = poster.cloneNode(true);
+            listingPoster.alt = group.title + " poster";
+            var listingTitle = title.cloneNode(true);
+            listingCard.appendChild(listingPoster); listingCard.appendChild(listingTitle);
+            var openMovie = document.createElement("button");
+            openMovie.type = "button"; openMovie.textContent = "VIEW QUALITIES";
+            openMovie.style.cssText = "width:100%;padding:11px;border:0;border-radius:10px;background:#13cfe9;color:#001117;font-weight:800";
+            openMovie.addEventListener("click", function(event) { event.preventDefault(); event.stopPropagation(); gallery.replaceChildren(card); });
+            listingCard.addEventListener("click", function() { gallery.replaceChildren(card); });
+            listingCard.appendChild(openMovie); listingCards.push(listingCard); gallery.appendChild(listingCard);
+            var backButton = document.createElement("button");
+            backButton.type = "button"; backButton.textContent = "‹  ALL MOVIES";
+            backButton.style.cssText = "padding:10px;border:0;border-radius:9px;background:#202733;color:#fff;font-weight:700;text-align:left";
+            backButton.addEventListener("click", function(event) { event.preventDefault(); event.stopPropagation(); gallery.replaceChildren(); listingCards.forEach(function(item) { gallery.appendChild(item); }); });
+            card.insertBefore(backButton, card.firstChild);
+        } else { gallery.appendChild(card); }
         Promise.all(group.releases.map(function(release) { return fetchRelease(release.url).then(function(data) { return {release:release,data:data}; }).catch(function() { return null; }); })).then(function(results) {
             var available = results.filter(Boolean).sort(function(a, b) { return qualityRank(b.release.label) - qualityRank(a.release.label); });
             available.forEach(function(result) {
                 if (result.data.poster && !poster.src) { try { poster.src = new URL(result.data.poster, result.release.url).href; } catch (_) { poster.src = result.data.poster; } }
+                if (listingPoster && poster.src) listingPoster.src = poster.src;
             });
             var playChoices = document.createElement("div");
             playChoices.style.cssText = "display:none;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px";
@@ -8725,7 +8748,7 @@ class MainActivity : ComponentActivity() {
                                                if (!isAutoEmbedUrl(url)) {
                                                     view.evaluateJavascript(AD_CLEANUP_HOOK, null)
                                                 }
-                                 if (isMalluMvPage(url) || isMovieRulzPage(url)) view.evaluateJavascript(K_UNIVERSE_BRANDING_HOOK, null)
+                                 if (isMalluMvPage(url)) view.evaluateJavascript(K_UNIVERSE_BRANDING_HOOK, null)
                                  if (isAutoEmbedUrl(url)) {
                                      view.evaluateJavascript(AUTOEMBED_START_WATCHING_HOOK, null)
                                       view.evaluateJavascript(K_UNIVERSE_BRANDING_HOOK, null)
