@@ -8016,13 +8016,24 @@ class MainActivity : ComponentActivity() {
               homeLoading = true
               val homeData = withContext(Dispatchers.IO) {
                   coroutineScope {
-                      val latestMalayalam = async { loadMusicHomeSongs("latest malayalam songs", 24) }
-                      val latestTamil = async { loadMusicHomeSongs("latest tamil songs", 12) }
-                      val malayalamHits = async { loadMusicHomeSongs("malayalam hits", 20) }
-                      val tamilHits = async { loadMusicHomeSongs("tamil hits", 20) }
-                      val topTracks = async { loadMusicHomeSongs("top tracks tamil", 12) }
-                      val sadMelodies = async { loadMusicHomeSongs("sad melodies tamil", 12) }
-                      val tamilTrending = async { loadMusicHomeSongs("tamil hits", 12) }
+                      val categoryQueries = listOf(
+                          "Latest Malayalam" to "latest malayalam songs",
+                          "Latest Tamil" to "latest tamil songs",
+                          "Malayalam Hits" to "malayalam hits",
+                          "Tamil Hits" to "tamil hits",
+                          "Top Tracks" to "top tracks tamil",
+                          "Sad Melodies" to "sad melodies tamil",
+                          "Romantic Melodies" to "romantic songs tamil",
+                          "Party & Dance" to "party songs tamil",
+                          "Evergreen Classics" to "evergreen tamil songs",
+                          "Devotional Mix" to "tamil devotional songs",
+                          "Telugu Hits" to "telugu hits",
+                          "Hindi Hits" to "hindi hits",
+                          "English Pop" to "english pop hits"
+                      )
+                      val categoryDeferred = categoryQueries.map { (_, query) ->
+                          async { loadMusicHomeSongs(query, 12) }
+                      }
                       val artistsDeferred = listOf(
                           "Harris Jayaraj",
                           "Ilaiyaraaja",
@@ -8032,19 +8043,19 @@ class MainActivity : ComponentActivity() {
                           "Sushin Shyam"
                       ).map { name -> async { loadMusicHomeArtist(name) } }
 
-                      val latest = latestMalayalam.await()
-                      val tamil = latestTamil.await()
+                      val categoryResults = categoryDeferred.map { it.await() }
+                      val latest = categoryResults[0]
+                      val tamil = categoryResults[1]
                       val speedList = (latest.take(18) + tamil.take(9))
                           .distinctBy { musicSongKey(it) }
-                      val hits = malayalamHits.await() + tamilHits.await()
+                      val hits = categoryResults[2] + categoryResults[3]
                       val used = speedList.map { musicSongKey(it) }.toSet()
                       val suggestedList = hits.filterNot { musicSongKey(it) in used }
                           .distinctBy { musicSongKey(it) }.take(20)
-                      val sectionList = listOf(
-                          MusicHomeSection("Top Tracks", "top tracks tamil", topTracks.await()),
-                          MusicHomeSection("Sad Melodies", "sad melodies tamil", sadMelodies.await()),
-                          MusicHomeSection("Tamil Hits", "tamil hits", tamilTrending.await())
-                      )
+                      val sectionList = categoryQueries.mapIndexedNotNull { index, (title, query) ->
+                          val songs = categoryResults[index].distinctBy { musicSongKey(it) }
+                          if (songs.isEmpty()) null else MusicHomeSection(title, query, songs)
+                      }
                       val artistList = artistsDeferred.mapNotNull { it.await() }
                           .distinctBy { it.sourceId ?: it.title }
                       MusicHomeData(speedList, suggestedList, sectionList, artistList)
