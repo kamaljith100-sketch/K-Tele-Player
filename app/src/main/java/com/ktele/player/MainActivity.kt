@@ -2214,8 +2214,8 @@ private const val FALLBACK_START_COUNTDOWN_SECONDS = 3L
 private const val TORRENT_PREPARE_BYTES = 4L * 1024L * 1024L
 
 // Use a small first range for quick startup, then larger ranges for throughput.
-private const val TELEGRAM_STREAM_INITIAL_CHUNK_BYTES = 64L * 1024L
-private const val TELEGRAM_STREAM_CHUNK_BYTES = 256L * 1024L
+private const val TELEGRAM_STREAM_INITIAL_CHUNK_BYTES = 1024L * 1024L
+private const val TELEGRAM_STREAM_CHUNK_BYTES = 1024L * 1024L
 private const val TELEGRAM_STREAM_READ_BYTES = 256L * 1024L
 
 
@@ -2241,22 +2241,22 @@ class TdFileDataSource(
     private fun prefetchChunk(start: Long, end: Long) {
         synchronized(prefetchLock) {
             if (prefetchedChunkStart == start && prefetchedChunkEnd == end) return
+        }
+        val request = TdApi.DownloadFile().apply {
+            fileId = this@TdFileDataSource.fileId
+            priority = 32
+            offset = start
+            limit = end - start
+            synchronous = false
+        }
+        val outcome = runCatching { fetch(request) }
+        synchronized(prefetchLock) {
             prefetchedChunkStart = start
             prefetchedChunkEnd = end
-            prefetchError = null
-            Thread({
-                val request = TdApi.DownloadFile().apply {
-                    fileId = this@TdFileDataSource.fileId
-                    priority = 32
-                    offset = start
-                    limit = end - start
-                    synchronous = false
-                }
-                val result = runCatching { fetch(request) }.getOrNull()
-                if (result is TdApi.Error) prefetchError = result.message
-            }, "telegram-vlc-read-ahead").apply {
-                isDaemon = true
-                start()
+            prefetchError = outcome.exceptionOrNull()?.message ?: when (val result = outcome.getOrNull()) {
+                null -> "Telegram download request returned no response"
+                is TdApi.Error -> result.message
+                else -> null
             }
         }
     }
