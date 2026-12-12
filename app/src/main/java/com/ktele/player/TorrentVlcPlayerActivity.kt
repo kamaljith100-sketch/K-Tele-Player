@@ -124,6 +124,21 @@ class TorrentVlcPlayerActivity : Activity() {
             val status = statusView ?: return
             if (status.visibility != View.VISIBLE) return
             val elapsed = nowMs() - playerOpenedAtMs
+            if (isRemoteTelegramStream && elapsed >= 30_000L) {
+                if (telegramRetryAttempts < 1) {
+                    telegramRetryAttempts++
+                    status.text = "VLC is still waiting for Telegram data. Restarting stream…"
+                    ui.postDelayed({
+                        if (player?.isPlaying != true) streamUrl?.let { retryTelegramStream(it) }
+                    }, 500L)
+                } else {
+                    status.text = "Telegram stream is still waiting. Tap here to retry."
+                    status.isClickable = true
+                    status.setOnClickListener { telegramRetryAttempts = 0; streamUrl?.let { retryTelegramStream(it) } }
+                    ui.postDelayed(this, 500L)
+                }
+                return
+            }
             status.text = if (isRemoteTelegramStream) {
                 val firstDataAt = TorrentVlcSession.firstTelegramDataAtMs
                 val firstData = if (firstDataAt > 0L) "First data: " + elapsedLabel(firstDataAt - playerOpenedAtMs) else "Waiting for Telegram data: " + elapsedLabel(elapsed)
@@ -188,9 +203,7 @@ class TorrentVlcPlayerActivity : Activity() {
             if (referer.isNotBlank()) addOption(":http-referrer=${referer}")
             if (userAgent.isNotBlank()) addOption(":http-user-agent=${userAgent}")
             if (url.startsWith("http://", true) || url.startsWith("https://", true)) {
-                val telegramStream = TorrentVlcSession.telegramFileId != null &&
-                    url.startsWith("http://127.0.0.1:", ignoreCase = true)
-                addOption(if (telegramStream) ":network-caching=100" else ":network-caching=5000")
+                addOption(":network-caching=5000")
             }
         }
 
