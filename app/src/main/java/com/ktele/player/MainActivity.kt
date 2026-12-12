@@ -9382,7 +9382,7 @@ class MainActivity : ComponentActivity() {
         }
         val defaultMovieForumBookmark = "https://www.1tamilmv.fr/index.php?/forums/forum/36-web-hd-itunes-hd-bluray/"
         val defaultTamilMvHomeBookmark = "https://www.1tamilmv.fr/"
-        val defaultVideoSiteBookmark = "https://www.5movierulz.diamonds/"
+        val defaultVideoSiteBookmark = "https://www.5movierulz.mortgage/"
         val kStreamCatalogLinks = listOf(
             "Trending Movies" to "trending-movies",
             "Trending Series" to "trending-series",
@@ -9846,7 +9846,7 @@ class MainActivity : ComponentActivity() {
                             onClick = { openUrl(defaultVideoSiteBookmark, null) },
                             modifier = Modifier.fillMaxWidth(),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
-                        ) { Text("K- Movierulz", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        ) { Text("K - Movierulz", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         Spacer(modifier = Modifier.height(8.dp))
                         languageCategoryLinks.chunked(2).forEachIndexed { index, rowLinks ->
                             if (index > 0) Spacer(modifier = Modifier.height(8.dp))
@@ -9924,7 +9924,7 @@ class MainActivity : ComponentActivity() {
                                                 text = when (bookmark) {
                                                     defaultMovieForumBookmark -> "1TamilMV · Web HD, iTunes HD, BluRay"
                                                     defaultTamilMvHomeBookmark -> "1TamilMV"
-                                                    defaultVideoSiteBookmark -> "5MovieRulz"
+                                                    defaultVideoSiteBookmark -> "K - Movierulz"
                                                     else -> bookmark
                                                 },
                                                 modifier = Modifier.fillMaxWidth(),
