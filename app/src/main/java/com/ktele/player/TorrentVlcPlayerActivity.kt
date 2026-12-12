@@ -22,6 +22,14 @@ import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.datasource.DataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.ui.PlayerView
 import androidx.media3.datasource.DataSpec
 import org.drinkless.tdlib.TdApi
 import org.videolan.libvlc.LibVLC
@@ -40,6 +48,7 @@ import kotlin.math.roundToInt
 class TorrentVlcPlayerActivity : Activity() {
     private var libVlc: LibVLC? = null
     private var player: MediaPlayer? = null
+    private var exoFallbackPlayer: ExoPlayer? = null
     private var streamServer: NanoHTTPD? = null
     private val ui = Handler(Looper.getMainLooper())
     private var dragging = false
@@ -132,10 +141,8 @@ class TorrentVlcPlayerActivity : Activity() {
                         if (player?.isPlaying != true) streamUrl?.let { retryTelegramStream(it) }
                     }, 500L)
                 } else {
-                    status.text = "Telegram stream is still waiting. Tap here to retry."
-                    status.isClickable = true
-                    status.setOnClickListener { telegramRetryAttempts = 0; streamUrl?.let { retryTelegramStream(it) } }
-                    ui.postDelayed(this, 500L)
+                    status.text = "VLC is stalled. Switching to compatible player…"
+                    startTelegramExoFallback()
                 }
                 return
             }
@@ -306,10 +313,9 @@ class TorrentVlcPlayerActivity : Activity() {
                         status.visibility = View.VISIBLE
                         ui.postDelayed({ if (player === mp) retryTelegramStream(url) }, 800L)
                     } else {
-                        status.text = "VLC could not start this Telegram stream. Tap here to retry."
+                        status.text = "VLC could not start this Telegram stream. Switching players…"
                         status.visibility = View.VISIBLE
-                        status.isClickable = true
-                        status.setOnClickListener { telegramRetryAttempts = 0; retryTelegramStream(url) }
+                        startTelegramExoFallback()
                     }
                 }
             }
@@ -318,6 +324,58 @@ class TorrentVlcPlayerActivity : Activity() {
         mp.media = media
         media.release()
         mp.play()
+    }
+
+    private fun startTelegramExoFallback() {
+        if (exoFallbackPlayer != null) return
+        val fileId = TorrentVlcSession.telegramFileId
+        val fetch = TorrentVlcSession.telegramFetch
+        val fileSize = TorrentVlcSession.size
+        if (fileId == null || fetch == null || fileSize <= 0L) {
+            statusView?.apply { text = "Telegram file data is unavailable for fallback playback."; visibility = View.VISIBLE }
+            return
+        }
+        ui.removeCallbacks(loadingTicker)
+        runCatching {
+            player?.let { old -> runCatching { old.stop() }; runCatching { old.detachViews() }; runCatching { old.release() } }
+            player = null
+            runCatching { libVlc?.release() }
+            libVlc = null
+            runCatching { streamServer?.stop() }
+            streamServer = null
+            val sourceFactory = DataSource.Factory {
+                TdFileDataSource({ request -> fetch(request) }, fileId, fileSize)
+            }
+            val uri = Uri.Builder()
+                .scheme("td")
+                .authority("file")
+                .appendPath(fileId.toString())
+                .appendPath(TorrentVlcSession.title)
+                .build()
+            val mediaItem = MediaItem.Builder()
+                .setUri(uri)
+                .setMediaMetadata(MediaMetadata.Builder().setTitle(TorrentVlcSession.title).build())
+                .build()
+            val exo = ExoPlayer.Builder(this).build()
+            exoFallbackPlayer = exo
+            exo.addListener(object : Player.Listener {
+                override fun onPlayerError(error: PlaybackException) {
+                    Toast.makeText(this@TorrentVlcPlayerActivity, "Telegram playback failed: " + error.errorCodeName, Toast.LENGTH_LONG).show()
+                }
+            })
+            val view = PlayerView(this).apply {
+                player = exo
+                useController = true
+                setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS)
+            }
+            exo.setMediaSource(ProgressiveMediaSource.Factory(sourceFactory).createMediaSource(mediaItem))
+            exo.prepare()
+            exo.playWhenReady = true
+            setContentView(view)
+            Toast.makeText(this, "VLC stalled; trying compatible playback.", Toast.LENGTH_LONG).show()
+        }.onFailure { error ->
+            statusView?.apply { text = "Compatible playback failed: " + (error.message ?: error.javaClass.simpleName); visibility = View.VISIBLE }
+        }
     }
 
     private fun retryTelegramStream(url: String) {
@@ -736,6 +794,8 @@ class TorrentVlcPlayerActivity : Activity() {
             runCatching { mp.release() }
         }
         player = null
+        runCatching { exoFallbackPlayer?.release() }
+        exoFallbackPlayer = null
         runCatching { libVlc?.release() }
         libVlc = null
         runCatching { streamServer?.stop() }
