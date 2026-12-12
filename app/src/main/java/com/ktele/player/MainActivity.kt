@@ -3743,23 +3743,56 @@ private const val MOVIE_COLLECTION_POSTER_HOOK = """
         magnetList.style.cssText = "display:flex;flex-direction:column;gap:7px";
         card.appendChild(poster); card.appendChild(title); card.appendChild(magnetList); gallery.appendChild(card);
         Promise.all(group.releases.map(function(release) { return fetchRelease(release.url).then(function(data) { return {release:release,data:data}; }).catch(function() { return null; }); })).then(function(results) {
-            var bestFastUrl = "";
-            var bestFastRank = -1;
-            results.filter(Boolean).forEach(function(result) {
+            var available = results.filter(Boolean).sort(function(a, b) { return qualityRank(b.release.label) - qualityRank(a.release.label); });
+            available.forEach(function(result) {
                 if (result.data.poster && !poster.src) { try { poster.src = new URL(result.data.poster, result.release.url).href; } catch (_) { poster.src = result.data.poster; } }
-                var rank = qualityRank(result.release.label);
-                if (result.data.fastUrl && rank > bestFastRank) { bestFastUrl = result.data.fastUrl; bestFastRank = rank; }
             });
-            if (bestFastUrl) {
+            var playChoices = document.createElement("div");
+            playChoices.style.cssText = "display:none;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px";
+            available.forEach(function(result) {
+                if (!result.data.fastUrl || qualityRank(result.release.label) < 2) return;
+                var quality = qualityLabel(result.release.label);
+                var option = document.createElement("button");
+                option.type = "button";
+                option.textContent = quality + " · PLAY";
+                option.style.cssText = "padding:11px 8px;border:0;border-radius:10px;background:#13cfe9;color:#001117;font-weight:800;font-size:14px";
+                option.addEventListener("click", function(event) {
+                    event.preventDefault(); event.stopPropagation();
+                    if (window.KTeleTorrent && window.KTeleTorrent.openFastServerPage) window.KTeleTorrent.openFastServerPage(result.data.fastUrl);
+                });
+                playChoices.appendChild(option);
+            });
+            if (playChoices.children.length) {
                 var playButton = document.createElement("button");
                 playButton.type = "button";
                 playButton.textContent = "K UNIVERSE · PLAY NOW";
                 playButton.style.cssText = "width:100%;padding:12px;border:0;border-radius:12px;background:linear-gradient(100deg,#08b9dc,#1678db 60%,#7d43d8);color:#fff;font-size:14px;font-weight:800";
                 playButton.addEventListener("click", function(event) {
                     event.preventDefault(); event.stopPropagation();
-                    if (window.KTeleTorrent && window.KTeleTorrent.openFastServerPage) window.KTeleTorrent.openFastServerPage(bestFastUrl);
+                    playChoices.style.display = playChoices.style.display === "grid" ? "none" : "grid";
                 });
                 magnetList.appendChild(playButton);
+                magnetList.appendChild(playChoices);
+            }
+            var magnets = [];
+            available.forEach(function(result) {
+                (result.data.magnets || []).forEach(function(magnet) {
+                    if (!magnets.some(function(item) { return item.href === magnet.href; })) magnets.push(magnet);
+                });
+            });
+            magnets.sort(function(a, b) { return b.rank - a.rank; });
+            if (magnets.length) {
+                var magnetHeading = document.createElement("div");
+                magnetHeading.textContent = "MAGNET LINKS";
+                magnetHeading.style.cssText = "margin-top:5px;color:#9bb8d8;font-size:11px;font-weight:800;letter-spacing:1.2px";
+                magnetList.appendChild(magnetHeading);
+                magnets.forEach(function(magnet, index) {
+                    var link = document.createElement("a");
+                    link.href = magnet.href;
+                    link.textContent = magnet.quality + " · " + (magnet.label || ("Torrent " + (index + 1)));
+                    link.style.cssText = "display:block;padding:10px;border-radius:9px;background:#202733;color:#65e1f4;font-size:13px;font-weight:700;word-break:break-word";
+                    magnetList.appendChild(link);
+                });
             }
         });
     });
