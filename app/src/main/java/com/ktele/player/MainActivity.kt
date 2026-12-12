@@ -1530,13 +1530,14 @@ private fun openDirectMediaPlayer(
     context: Context,
     rawUrl: String,
     referer: String = "",
-    userAgent: String = android.webkit.WebSettings.getDefaultUserAgent(context)
+    userAgent: String = android.webkit.WebSettings.getDefaultUserAgent(context),
+    videoTitle: String? = null
 ): Boolean {
     if (directMediaPlayerUrlError(rawUrl) != null) return false
     val value = rawUrl.trim()
     val safeReferer = runCatching { Uri.parse(referer).buildUpon().clearQuery().fragment(null).build().toString() }.getOrDefault("")
     return runCatching {
-        TorrentVlcSession.openDirect(value, directMediaFileName(value), safeReferer, userAgent)
+        TorrentVlcSession.openDirect(value, videoTitle?.takeIf { it.isNotBlank() } ?: directMediaFileName(value), safeReferer, userAgent)
         val intent = Intent(context, TorrentVlcPlayerActivity::class.java)
         if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
@@ -9345,6 +9346,7 @@ class MainActivity : ComponentActivity() {
             mutableStateOf(loadCompletedDirectMediaDownloads(browserContext))
         }
         var browserView by remember { mutableStateOf<WebView?>(null) }
+        var fastServerDirectPlayPending by remember { mutableStateOf(false) }
         val kUniverseLogoDataUrl = remember(browserContext) {
             runCatching {
                 val bytes = browserContext.resources.openRawResource(R.drawable.k_universe_emblem).use { it.readBytes() }
@@ -10000,7 +10002,10 @@ class MainActivity : ComponentActivity() {
                                         Toast.makeText(browserContext, "This movie's Fast download link is not valid.", Toast.LENGTH_LONG).show()
                                     } else if (browserView == null) {
                                         Toast.makeText(browserContext, "Browser is not ready.", Toast.LENGTH_LONG).show()
-                                    } else browserView?.loadUrl(url)
+                                    } else {
+                                        fastServerDirectPlayPending = true
+                                        browserView?.loadUrl(url)
+                                    }
                                 }
                             }
 
@@ -10011,6 +10016,21 @@ class MainActivity : ComponentActivity() {
                                     if (error != null) Toast.makeText(browserContext, error, Toast.LENGTH_LONG).show()
                                     else if (!openDirectMediaPlayer(browserContext, url, urlText, android.webkit.WebSettings.getDefaultUserAgent(browserContext))) {
                                         Toast.makeText(browserContext, "Could not open the in-app player.", Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            }
+
+                            @JavascriptInterface
+                            fun playFastServerMedia(url: String, title: String) {
+                                runOnUiThread {
+                                    fastServerDirectPlayPending = false
+                                    val error = directMediaPlayerUrlError(url)
+                                    if (isBlockedAdNavigation(url, true, urlText)) {
+                                        Toast.makeText(browserContext, "Blocked an unsafe download destination.", Toast.LENGTH_LONG).show()
+                                    } else if (error != null) {
+                                        Toast.makeText(browserContext, error, Toast.LENGTH_LONG).show()
+                                    } else if (!openDirectMediaPlayer(browserContext, url, urlText, android.webkit.WebSettings.getDefaultUserAgent(browserContext), title)) {
+                                        Toast.makeText(browserContext, "Could not start direct playback.", Toast.LENGTH_LONG).show()
                                     }
                                 }
                             }
@@ -10215,6 +10235,27 @@ class MainActivity : ComponentActivity() {
                                 userNavigationExpiresAtMs = 0L
                                 urlText = url
                                 pageLoading = false
+                                if (fastServerDirectPlayPending && isFastServerSharePage(url)) {
+                                    fastServerDirectPlayPending = false
+                                    view.evaluateJavascript("""
+                                        (function() {
+                                            var links = Array.from(document.querySelectorAll("a[href]"));
+                                            var fast = links.find(function(a) {
+                                                var label = (a.innerText || a.textContent || a.getAttribute("aria-label") || "").replace(/\s+/g, " ").toLowerCase();
+                                                return /fastest server|fast download|fastest download/.test(label);
+                                            });
+                                            if (!fast || !window.KTeleTorrent || !window.KTeleTorrent.playFastServerMedia) return false;
+                                            var titleNode = document.querySelector("meta[property=og:title]") || document.querySelector("h1,h2");
+                                            var title = titleNode ? String(titleNode.content || titleNode.innerText || titleNode.textContent || "").replace(/\s+/g, " ").trim() : "";
+                                            window.KTeleTorrent.playFastServerMedia(fast.href, title);
+                                            return true;
+                                        })();
+                                    """.trimIndent()) { result ->
+                                        if (result == "false" || result == "null") {
+                                            Toast.makeText(view.context, "Fast download link was not found on this movie page.", Toast.LENGTH_LONG).show()
+                                        }
+                                    }
+                                }
                                 var adultDestinationBlocked = false
                                 fun checkAdultContentDestination(remainingChecks: Int) {
                                     view.evaluateJavascript("""
