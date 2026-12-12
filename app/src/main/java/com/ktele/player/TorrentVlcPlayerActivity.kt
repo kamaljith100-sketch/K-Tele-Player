@@ -230,7 +230,8 @@ class TorrentVlcPlayerActivity : Activity() {
         url: String,
         resumeAtMs: Long = 0L,
         resumePlaying: Boolean = true,
-        subtitleTrack: Int = selectedSubtitleTrack
+        subtitleTrack: Int = selectedSubtitleTrack,
+        autoPlay: Boolean = true
     ) {
         val video = videoLayout ?: return
         player?.let { old ->
@@ -323,7 +324,15 @@ class TorrentVlcPlayerActivity : Activity() {
         val media = makeMedia(vlc, url)
         mp.media = media
         media.release()
-        mp.play()
+        if (autoPlay) {
+            mp.play()
+        } else {
+            ui.removeCallbacks(loadingTicker)
+            statusView?.apply {
+                text = "Ready — press Play to start"
+                visibility = View.VISIBLE
+            }
+        }
     }
 
     private fun startTelegramExoFallback() {
@@ -403,7 +412,7 @@ class TorrentVlcPlayerActivity : Activity() {
             selectedSubtitleName = it.name
         }
         try {
-            createVideoPlayer(url, position, wasPlaying, selectedSubtitleTrack)
+            createVideoPlayer(url, position, wasPlaying, selectedSubtitleTrack, autoPlay = wasPlaying || position > 0L)
         } catch (e: Throwable) {
             Toast.makeText(this, "Subtitle color could not be changed: ${e.message}", Toast.LENGTH_LONG).show()
         }
@@ -684,8 +693,7 @@ class TorrentVlcPlayerActivity : Activity() {
             status.text = "Waiting for video data…"
             status.visibility = View.VISIBLE
             streamUrl = url
-            createVideoPlayer(url)
-            ui.postDelayed(loadingTicker, 100L)
+            createVideoPlayer(url, autoPlay = false)
                 val hideControls = object : Runnable {
                     override fun run() {
                         if (player?.isPlaying == true && !dragging) setControlsVisible(false)
@@ -710,8 +718,21 @@ class TorrentVlcPlayerActivity : Activity() {
                     unlock.visibility = View.VISIBLE
                 }
                 bPlay.setOnClickListener {
-                    player?.let { if (it.isPlaying) it.pause() else it.play() }
-                    updatePlayButton()
+                    val activePlayer = player
+                    if (activePlayer?.isPlaying == true) {
+                        activePlayer.pause()
+                        bPlay.text = "▶"
+                        statusView?.visibility = View.GONE
+                        ui.removeCallbacks(loadingTicker)
+                    } else if (activePlayer != null) {
+                        playerOpenedAtMs = nowMs()
+                        vlcStartedAtMs = 0L
+                        statusView?.apply { text = "Starting VLC…"; visibility = View.VISIBLE }
+                        ui.removeCallbacks(loadingTicker)
+                        activePlayer.play()
+                        bPlay.text = "Ⅱ"
+                        ui.postDelayed(loadingTicker, 100L)
+                    }
                     setControlsVisible(true)
                     scheduleControlsHide()
                 }
