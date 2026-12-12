@@ -3405,8 +3405,17 @@ private fun isMalluMvPage(rawUrl: String): Boolean {
 
 private fun hasBlockedAdPath(rawUrl: String): Boolean = BLOCKED_AD_PATH_MARKERS.any { rawUrl.lowercase().contains(it) }
 
-private fun isBlockedAdNavigation(rawUrl: String, userSelectedMainFrameLink: Boolean): Boolean {
+private fun isFastServerActionNavigation(currentUrl: String, targetUrl: String): Boolean {
+    val current = runCatching { Uri.parse(currentUrl) }.getOrNull() ?: return false
+    val target = runCatching { Uri.parse(targetUrl) }.getOrNull() ?: return false
+    val host = current.host?.lowercase().orEmpty()
+    val prefix = host.substringBefore(".dotflix.website")
+    val isFastHost = host.endsWith(".dotflix.website") && prefix.startsWith("dt") && prefix.drop(2).isNotEmpty() && prefix.drop(2).all { it.isDigit() }
+    return isFastHost && current.scheme == "https" && target.scheme == "https" && target.host?.equals(host, ignoreCase = true) == true
+}
+private fun isBlockedAdNavigation(rawUrl: String, userSelectedMainFrameLink: Boolean, currentUrl: String? = null): Boolean {
     if (isExplicitAdultDestination(rawUrl) || isSuspiciousAdLandingUrl(rawUrl)) return true
+    if (userSelectedMainFrameLink && currentUrl?.let { isFastServerActionNavigation(it, rawUrl) } == true) return false
     if (isAutoEmbedUrl(rawUrl)) return false
     return isBlockedAdHost(rawUrl) || (hasBlockedAdPath(rawUrl) && !userSelectedMainFrameLink)
 }
@@ -10061,7 +10070,7 @@ class MainActivity : ComponentActivity() {
                                 android.os.SystemClock.elapsedRealtime() < userNavigationExpiresAtMs || hasRecentNativeTap()
 
                             override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
-                                if (!isBlockedAdNavigation(url, hasRecentUserNavigation())) {
+                                if (!isBlockedAdNavigation(url, hasRecentUserNavigation(), currentPageUrl)) {
                                     currentPageUrl = url
                                 }
                                 super.doUpdateVisitedHistory(view, url, isReload)
@@ -10078,7 +10087,7 @@ class MainActivity : ComponentActivity() {
 
                             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                                 runOnUiThread { toolbar.visibility = android.view.View.VISIBLE; view.setPadding(0, toolbarTotalHeight, 0, 0) }
-                                if (isBlockedAdNavigation(url, hasRecentUserNavigation())) {
+                                if (isBlockedAdNavigation(url, hasRecentUserNavigation(), currentPageUrl)) {
                                     val previousSafeUrl = currentPageUrl
                                     view.stopLoading()
                                     pageLoading = false
@@ -10141,7 +10150,7 @@ class MainActivity : ComponentActivity() {
                                 }
                                 val selectedLink = request.isForMainFrame &&
                                     (request.hasGesture() || recentNativeTap || (request.isRedirect && hasRecentUserNavigation()))
-                                if (isBlockedAdNavigation(url, selectedLink)) return true
+                                if (isBlockedAdNavigation(url, selectedLink, currentPageUrl)) return true
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
                                     request.isForMainFrame && !request.hasGesture() && !recentNativeTap && !request.isRedirect &&
                                     isCrossSiteMainFrameNavigation(currentPageUrl, url)
@@ -10162,7 +10171,7 @@ class MainActivity : ComponentActivity() {
                                 view: WebView,
                                 url: String
                             ): Boolean {
-                                if (isBlockedAdNavigation(url, hasRecentUserNavigation())) return true
+                                if (isBlockedAdNavigation(url, hasRecentUserNavigation(), currentPageUrl)) return true
                                 if (radioOnlyMode && !isAllowedMalayalamRadioUrl(url)) return true
                                 if (normalizeTorrentSource(url) != null) {
                                     playTorrentSource(url)
@@ -10180,7 +10189,7 @@ class MainActivity : ComponentActivity() {
                             ): WebResourceResponse? {
                                 val url = request.url.toString()
                                 val selectedLink = request.isForMainFrame && hasRecentUserNavigation()
-                                if (!isAutoEmbedUrl(currentPageUrl) && isBlockedAdNavigation(url, selectedLink)) {
+                                if (!isAutoEmbedUrl(currentPageUrl) && isBlockedAdNavigation(url, selectedLink, currentPageUrl)) {
                                     return WebResourceResponse(
                                         "text/plain",
                                         "UTF-8",
@@ -10203,7 +10212,7 @@ class MainActivity : ComponentActivity() {
                                 view: WebView,
                                 url: String
                             ): WebResourceResponse? {
-                                if (!isAutoEmbedUrl(currentPageUrl) && isBlockedAdNavigation(url, hasRecentUserNavigation())) {
+                                if (!isAutoEmbedUrl(currentPageUrl) && isBlockedAdNavigation(url, hasRecentUserNavigation(), currentPageUrl)) {
                                     return WebResourceResponse(
                                         "text/plain",
                                         "UTF-8",
