@@ -3648,10 +3648,20 @@ private const val MOVIE_COLLECTION_POSTER_HOOK = """
         var m = String(text || "").match(/\b(2160p|4k|1080p|720p|540p|480p)\b/i);
         return m ? m[1].toUpperCase() : "MAGNET";
     }
+    function movieTitle(raw) {
+        var text = String(raw || "").replace(/\s+/g, " ").trim();
+        text = text.replace(/^\s*(?:2160p|4k|1080p|720p|540p|480p)\s*(?:quality)?\s*[-:|·]*\s*/i, "");
+        text = text.replace(/\b(?:quality|true\s+web[- ]?dl|web[- ]?dl|web[- ]?rip|hdrip|bluray|brrip|hevc|x26[45]|avc|aac|ddp?\d?(?:\.\d)?|audio|language|genre|file\s*size|size)\b[\s\S]*$/i, "");
+        text = text.replace(/\b(?:2160p|1080p|720p|540p|480p)\b[\s\S]*$/i, "");
+        text = text.replace(/[|·\-:]+$/g, "").trim();
+        return text || "Movie";
+    }
     function parseMagnet(value, label) {
         if (!value) return null;
         var raw = String(value).replace(/&amp;/gi, "&").replace(/&#38;/gi, "&").trim();
-        var match = raw.match(/magnet:\?[^"'<>\s]+/i);
+        var decoded = raw;
+        try { decoded = decodeURIComponent(raw); } catch (_) {}
+        var match = (raw + " " + decoded).match(/magnet:?[^"'<>s]+/i);
         if (!match && /^magnet:/i.test(raw)) match = [raw];
         if (!match) return null;
         var href = match[0].replace(/[),;]+$/, "");
@@ -3681,9 +3691,9 @@ private const val MOVIE_COLLECTION_POSTER_HOOK = """
                 var item = parseMagnet(value, label);
                 if (item && !magnets.some(function(x) { return x.href === item.href; })) magnets.push(item);
             }
-            Array.from(doc.querySelectorAll('a[href], [data-magnet], [data-href], [data-url], [onclick]')).forEach(function(node) {
-                var label = (node.innerText || node.textContent || node.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
-                [node.getAttribute("href"),node.getAttribute("data-magnet"),node.getAttribute("data-href"),node.getAttribute("data-url"),node.getAttribute("onclick")].forEach(function(value) { add(value, label); });
+            Array.from(doc.querySelectorAll('a[href], [data-magnet], [data-href], [data-url], [data-clipboard-text], [data-download], [onclick]')).forEach(function(node) {
+                var label = (node.innerText || node.textContent || node.getAttribute("aria-label") || "").replace(/s+/g, " ").trim();
+                [node.getAttribute("href"),node.getAttribute("data-magnet"),node.getAttribute("data-href"),node.getAttribute("data-url"),node.getAttribute("data-clipboard-text"),node.getAttribute("data-download"),node.getAttribute("onclick")].forEach(function(value) { add(value, label); });
             });
             var embedded = html.match(/magnet:\?[^"'<>\s]+/ig) || [];
             embedded.forEach(function(value) { add(value, title); });
@@ -3711,12 +3721,23 @@ private const val MOVIE_COLLECTION_POSTER_HOOK = """
         if (!isReleaseLink(a)) return false;
         try { return new URL(a.href).origin === window.location.origin; } catch (_) { return false; }
     });
+    var pageMagnets = [];
+    Array.from(document.querySelectorAll('a[href], [data-magnet], [data-href], [data-url], [data-clipboard-text], [onclick]')).forEach(function(node) {
+        var label = (node.innerText || node.textContent || node.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
+        [node.getAttribute("href"),node.getAttribute("data-magnet"),node.getAttribute("data-href"),node.getAttribute("data-url"),node.getAttribute("data-clipboard-text"),node.getAttribute("onclick")].forEach(function(value) {
+            var item = parseMagnet(value, label);
+            if (item && !pageMagnets.some(function(existing) { return existing.href === item.href; })) pageMagnets.push(item);
+        });
+    });
+    (document.documentElement.innerHTML.match(/magnet:\\?[^"'<>\\s]+/ig) || []).forEach(function(value) {
+        var item = parseMagnet(value, document.title || "");
+        if (item && !pageMagnets.some(function(existing) { return existing.href === item.href; })) pageMagnets.push(item);
+    });
     if (!supportedLanguage || sourceLinks.length < 1) return;
     var groups = Object.create(null);
     sourceLinks.forEach(function(a) {
         var raw = (a.innerText || a.textContent || "").replace(/\s+/g, " ").trim();
-        var cut = raw.search(/\b(?:TRUE\s+)?(?:WEB[- ]?DL|HDRip|BluRay|2160p|1080p|720p|4K)\b/i);
-        var title = (cut > 0 ? raw.slice(0, cut) : raw.replace(/\s*\[(?:HDRip|WEB[- ]?DL|BluRay|4K|2160p|1080p|720p).*$/i, "")).replace(/\bHQ\b/ig, "").trim() || "Movie";
+        var title = movieTitle(raw);
         var key = title.toLowerCase();
         if (!groups[key]) groups[key] = {title:title,poster:(a.querySelector("img") || {}).src || "",releases:[]};
         groups[key].releases.push({url:a.href,label:raw,quality:qualityLabel(raw)});
@@ -3802,6 +3823,13 @@ private const val MOVIE_COLLECTION_POSTER_HOOK = """
                 (result.data.magnets || []).forEach(function(magnet) {
                     if (!magnets.some(function(item) { return item.href === magnet.href; })) magnets.push(magnet);
                 });
+            });
+            var groupMagnets = pageMagnets.filter(function(magnet) {
+                var info = (magnet.label + " " + magnet.href).toLowerCase();
+                return Object.keys(groups).length === 1 || info.indexOf(group.title.toLowerCase()) >= 0;
+            });
+            groupMagnets.forEach(function(magnet) {
+                if (!magnets.some(function(item) { return item.href === magnet.href; })) magnets.push(magnet);
             });
             magnets.sort(function(a, b) { return b.rank - a.rank; });
             if (magnets.length) {
