@@ -4228,7 +4228,7 @@ private const val MUSIC_BRANDING_HOOK = """
       window.__kteleKUniverseBrandingInstalled = true;
 
       var logoUrl = 'file:///android_res/drawable/k_universe_emblem.png';
-      var brandPattern = /k[-\s]?universe|mallumv[.]study/i;
+      var brandPattern = /k[-\s]?universe|mallumv[.]study|movie[\s._-]*rulz/i;
 
       function addEmblem(element) {
           if (!element || element.nodeType !== 1) return;
@@ -4250,8 +4250,8 @@ private const val MUSIC_BRANDING_HOOK = """
           var parents = [];
           while ((node = walker.nextNode())) {
               if (!node.nodeValue) continue;
-              if (/mallumv[.]study/i.test(node.nodeValue)) {
-                  node.nodeValue = node.nodeValue.replace(/(?:www[.]?)?mallumv[.]study/ig, "K Universe");
+              if (/mallumv[.]study|movie[\s._-]*rulz/i.test(node.nodeValue)) {
+                  node.nodeValue = node.nodeValue.replace(/(?:www[.]?)?mallumv[.]study/ig, "K Universe").replace(/movie[\s._-]*rulz/ig, "K Universe");
                   if (node.parentElement) parents.push(node.parentElement);
               } else if (brandPattern.test(node.nodeValue) && node.parentElement) {
                   parents.push(node.parentElement);
@@ -4261,7 +4261,7 @@ private const val MUSIC_BRANDING_HOOK = """
           document.querySelectorAll('[alt], [title], [aria-label]').forEach(function(element) {
               ['alt', 'title', 'aria-label'].forEach(function(name) {
                   var value = element.getAttribute(name);
-                  if (value && /mallumv[.]study/i.test(value)) element.setAttribute(name, value.replace(/(?:www[.]?)?mallumv[.]study/ig, "K Universe"));
+                  if (value && /mallumv[.]study|movie[\s._-]*rulz/i.test(value)) element.setAttribute(name, value.replace(/(?:www[.]?)?mallumv[.]study/ig, "K Universe").replace(/movie[\s._-]*rulz/ig, "K Universe"));
               });
               var value = [element.getAttribute('alt'), element.getAttribute('title'), element.getAttribute('aria-label')].join(' ');
               if (brandPattern.test(value) && element.parentElement) addEmblem(element.parentElement);
@@ -4269,7 +4269,7 @@ private const val MUSIC_BRANDING_HOOK = """
       }
 
       function install() {
-          document.title = (document.title || "").replace(/(?:www[.]?)?mallumv[.]study/ig, "K Universe");
+          document.title = (document.title || "").replace(/(?:www[.]?)?mallumv[.]study/ig, "K Universe").replace(/movie[\s._-]*rulz/ig, "K Universe");
           applyBranding(document.documentElement);
           if (!document.head || document.getElementById('__kteleKUniverseBrandStyle')) return;
           var style = document.createElement('style');
@@ -8725,7 +8725,7 @@ class MainActivity : ComponentActivity() {
                                                if (!isAutoEmbedUrl(url)) {
                                                     view.evaluateJavascript(AD_CLEANUP_HOOK, null)
                                                 }
-                                 if (isMalluMvPage(url)) view.evaluateJavascript(K_UNIVERSE_BRANDING_HOOK, null)
+                                 if (isMalluMvPage(url) || isMovieRulzPage(url)) view.evaluateJavascript(K_UNIVERSE_BRANDING_HOOK, null)
                                  if (isAutoEmbedUrl(url)) {
                                      view.evaluateJavascript(AUTOEMBED_START_WATCHING_HOOK, null)
                                       view.evaluateJavascript(K_UNIVERSE_BRANDING_HOOK, null)
@@ -10389,7 +10389,7 @@ class MainActivity : ComponentActivity() {
                                         window.open = function() { return null; };
                                     })();
                                 """.trimIndent(), null)
-                                if (isMalluMvPage(url)) view.evaluateJavascript(K_UNIVERSE_BRANDING_HOOK, null)
+                                if (isMalluMvPage(url) || isMovieRulzPage(url)) view.evaluateJavascript(K_UNIVERSE_BRANDING_HOOK, null)
                                 if (isAutoEmbedUrl(url)) {
                                     view.evaluateJavascript(AUTOEMBED_START_WATCHING_HOOK, null)
                                       view.evaluateJavascript(K_UNIVERSE_BRANDING_HOOK, null)
