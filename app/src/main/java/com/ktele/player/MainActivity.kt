@@ -3257,23 +3257,30 @@ private const val LANGUAGE_CATEGORY_MENU_HOOK = """
                     });
                     panel.appendChild(releaseGrid);
                 } else {
+                    var simplePosterGrid = document.createElement("div");
+                    simplePosterGrid.style.cssText = "display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;width:100%;box-sizing:border-box";
                     posters.forEach(function(item) {
                         var card = document.createElement("article");
-                        card.style.cssText = "display:flex;flex-direction:column;gap:10px;width:100%;box-sizing:border-box;border-radius:12px;overflow:hidden;background:#202630;padding:12px";
-                        var posterLink = item.href ? makeLink({href:item.href,label:item.label,source:item.source},"display:block;width:100%;cursor:pointer;pointer-events:auto") : document.createElement("div");
+                        card.style.cssText = "display:flex;flex-direction:column;gap:8px;min-width:0;width:100%;box-sizing:border-box;border-radius:16px;overflow:hidden;background:radial-gradient(ellipse at 15% 0%,rgba(60,126,190,.24),transparent 45%),linear-gradient(155deg,#202a3c,#111722 78%);padding:8px;border:1px solid rgba(118,190,255,.28);box-shadow:0 12px 28px rgba(0,0,0,.4)";
+                        var posterLink = item.href ? makeLink({href:item.href,label:item.label,source:item.source},"position:relative;display:block;width:100%;aspect-ratio:2/3;overflow:hidden;border-radius:11px;cursor:pointer;pointer-events:auto;background:linear-gradient(145deg,#182947,#281736,#0d1422)") : document.createElement("div");
                         var img = document.createElement("img");
                         img.src = item.src;
                         img.alt = item.label;
                         img.loading = "lazy";
-                        img.style.cssText = "display:block;width:100%;height:270px;object-fit:contain;border-radius:8px;background:#141820";
+                        img.style.cssText = "display:block;width:100%;height:100%;object-fit:cover;border-radius:11px;transition:transform .35s ease";
                         posterLink.appendChild(img);
+                        var posterShade = document.createElement("div");
+                        posterShade.textContent = item.label || pageTitle;
+                        posterShade.style.cssText = "position:absolute;left:0;right:0;bottom:0;padding:38px 9px 9px;background:linear-gradient(transparent,rgba(4,8,16,.96));color:#fff;font-size:13px;font-weight:800;line-height:1.3;text-shadow:0 2px 8px #000;overflow-wrap:anywhere";
+                        posterLink.appendChild(posterShade);
                         card.appendChild(posterLink);
                         var caption = document.createElement("div");
                         caption.textContent = item.label || pageTitle;
-                        caption.style.cssText = "padding:2px;color:#f3f6fc;font-size:16px;font-weight:700;line-height:1.4;overflow-wrap:anywhere";
+                        caption.style.cssText = "min-height:36px;padding:1px;color:#f3f6fc;font-size:14px;font-weight:700;line-height:1.3;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden";
                         card.appendChild(caption);
-                        panel.appendChild(card);
+                        simplePosterGrid.appendChild(card);
                     });
+                    panel.appendChild(simplePosterGrid);
                     var remainingLinksCard = null;
                     function appendRemainingLink(item,type) {
                         if (!remainingLinksCard) {
