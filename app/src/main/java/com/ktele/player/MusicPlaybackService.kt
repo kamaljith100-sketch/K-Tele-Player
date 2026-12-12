@@ -3,7 +3,6 @@ package com.ktele.player
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.datasource.DefaultDataSource
@@ -52,8 +51,7 @@ internal object MusicPlaybackPlayerHolder {
 internal fun ensureMusicPlaybackService(context: Context) {
     val intent = Intent(context, MusicPlaybackService::class.java)
     runCatching {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
-        else context.startService(intent)
+        context.startService(intent)
     }.onFailure { android.util.Log.e("KTelePlayer", "Could not start music playback service", it) }
 }
 

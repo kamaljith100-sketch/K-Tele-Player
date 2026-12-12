@@ -7928,9 +7928,9 @@ class MainActivity : ComponentActivity() {
                    qualityFallbackUrls = resolved.streamUrls
                    qualityFallbackIndex = 0
                    musicPlayer.setMediaItem(buildMusicMediaItem(selectedSong, resolved.streamUrls.first()))
-                   ensureMusicPlaybackService(musicContext)
                    musicPlayer.prepare()
                    musicPlayer.playWhenReady = true
+                   ensureMusicPlaybackService(musicContext)
                }
            }
 
