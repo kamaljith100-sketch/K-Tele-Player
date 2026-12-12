@@ -7661,34 +7661,10 @@ class MainActivity : ComponentActivity() {
           var homeMenuSongKey by remember { mutableStateOf<String?>(null) }
           val musicContext = LocalContext.current
           val musicScope = rememberCoroutineScope()
-          val musicPlayer = remember(musicContext) {
-              val httpDataSource = DefaultHttpDataSource.Factory()
-                  .setUserAgent("K-Tele-Player/1.0")
-                  .setAllowCrossProtocolRedirects(true)
-                  .setConnectTimeoutMs(15_000)
-                  .setReadTimeoutMs(30_000)
-              ExoPlayer.Builder(musicContext)
-                  .setMediaSourceFactory(
-                      DefaultMediaSourceFactory(
-                          DefaultDataSource.Factory(musicContext, httpDataSource)
-                      )
-                  )
-                  .build()
-                  .apply {
-                      setAudioAttributes(
-                          AudioAttributes.Builder()
-                              .setUsage(C.USAGE_MEDIA)
-                              .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                              .build(),
-                          true
-                      )
-                      setHandleAudioBecomingNoisy(true)
-                  }
-          }
+          val musicPlayer = remember(musicContext) { MusicPlaybackPlayerHolder.getOrCreate(musicContext) }
           var playNextRelatedSong: () -> Unit = {}
 
           DisposableEffect(musicPlayer) {
-              runCatching { mediaNotificationController.attach(musicPlayer) }.onFailure { android.util.Log.e("KTelePlayer", "Media controls unavailable", it) }
               val listener = object : Player.Listener {
                   override fun onIsPlayingChanged(playing: Boolean) { isPlaying = playing }
                   override fun onPlaybackStateChanged(state: Int) {
@@ -7730,8 +7706,6 @@ class MainActivity : ComponentActivity() {
               musicPlayer.addListener(listener)
               onDispose {
                   musicPlayer.removeListener(listener)
-                  runCatching { mediaNotificationController.detach(musicPlayer) }
-                  musicPlayer.release()
               }
           }
 
@@ -7865,6 +7839,7 @@ class MainActivity : ComponentActivity() {
                    qualityFallbackUrls = resolved.streamUrls
                    qualityFallbackIndex = 0
                    musicPlayer.setMediaItem(buildMusicMediaItem(selectedSong, resolved.streamUrls.first()))
+                   ensureMusicPlaybackService(musicContext)
                    musicPlayer.prepare()
                    musicPlayer.playWhenReady = true
                }
