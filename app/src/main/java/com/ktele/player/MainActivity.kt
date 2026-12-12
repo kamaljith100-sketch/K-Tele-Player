@@ -9846,7 +9846,7 @@ class MainActivity : ComponentActivity() {
                             onClick = { openUrl(defaultVideoSiteBookmark, null) },
                             modifier = Modifier.fillMaxWidth(),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
-                        ) { Text("5MovieRulz", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        ) { Text("K- Movierulz", maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         Spacer(modifier = Modifier.height(8.dp))
                         languageCategoryLinks.chunked(2).forEachIndexed { index, rowLinks ->
                             if (index > 0) Spacer(modifier = Modifier.height(8.dp))
